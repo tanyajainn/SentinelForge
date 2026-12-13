@@ -1,4 +1,4 @@
-﻿import json
+import json
 from .engine import AgentShield, Decision
 from .privacy import detect_sensitive
 

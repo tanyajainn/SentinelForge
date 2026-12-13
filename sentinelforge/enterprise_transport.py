@@ -6,7 +6,7 @@ import sqlite3
 import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.request import Request, urlopen
+from urllib.request import Request
 from urllib.parse import urlsplit
 from .enrollment import Registry
 
@@ -28,6 +28,8 @@ def prune(registry, days=90):
 
 def handler(registry, days=90):
     class Handler(BaseHTTPRequestHandler):
+        timeout = 10
+
         def log_message(self, *args):
             pass  # Never log credentials or request content.
 
@@ -47,14 +49,22 @@ def handler(registry, days=90):
             if not auth.startswith('Bearer '):
                 return self.reply(401, {'error': 'unauthorized'})
             try:
-                size = int(self.headers.get('Content-Length', '0'))
+                lengths = self.headers.get_all('Content-Length', [])
+                if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
+                    return self.reply(400, {'error': 'invalid content length'})
+                size = int(lengths[0])
                 if not 0 < size <= MAX_BODY or self.headers.get('Transfer-Encoding'):
                     return self.reply(413, {'error': 'invalid body size'})
                 if self.headers.get_content_type() != 'application/json':
                     return self.reply(415, {'error': 'JSON required'})
-                events = json.loads(self.rfile.read(size))
+                raw = self.rfile.read(size)
+                if len(raw) != size:
+                    return self.reply(400, {'error': 'incomplete body'})
+                events = json.loads(raw)
                 count = registry.ingest(auth[7:], events)
                 prune(registry, days)
+            except TimeoutError:
+                return self.reply(408, {'error': 'request timeout'})
             except PermissionError:
                 return self.reply(401, {'error': 'unauthorized'})
             except (ValueError, TypeError, OverflowError):
@@ -71,7 +81,7 @@ def serve(registry, cert, key, host='127.0.0.1', port=8443, days=90):
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(cert, key)
     with HTTPServer((host, port), handler(registry, days)) as server:
-        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         server.serve_forever()
 
 

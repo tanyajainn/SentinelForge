@@ -22,6 +22,10 @@ class Registry:
                 alias TEXT NOT NULL, event_id TEXT NOT NULL, stamp TEXT NOT NULL,
                 severity TEXT NOT NULL, rule TEXT NOT NULL,
                 PRIMARY KEY(alias,event_id));''')
+            db.execute('BEGIN IMMEDIATE')
+            if 'received_at' not in {r[1] for r in db.execute('PRAGMA table_info(metadata)')}:
+                db.execute('ALTER TABLE metadata ADD COLUMN received_at REAL')
+            db.execute('UPDATE metadata SET received_at=? WHERE received_at IS NULL', (time.time(),))
 
     def enroll(self, alias, lifetime=86400):
         if not isinstance(alias,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,47}',alias):
@@ -65,7 +69,12 @@ class Registry:
             alias=row[0]
             count=0
             for e in events:
-                count+=db.execute('INSERT OR IGNORE INTO metadata(alias,event_id,stamp,severity,rule) VALUES(?,?,?,?,?)',(alias,e['event_id'],e['stamp'],e['severity'],e['rule'])).rowcount
+                existing = db.execute('SELECT stamp,severity,rule FROM metadata WHERE alias=? AND event_id=?', (alias,e['event_id'])).fetchone()
+                if existing is not None:
+                    if existing != (e['stamp'],e['severity'],e['rule']):
+                        raise ValueError('Conflicting event identifier')
+                    continue
+                count += db.execute('INSERT INTO metadata(alias,event_id,stamp,severity,rule,received_at) VALUES(?,?,?,?,?,?)', (alias,e['event_id'],e['stamp'],e['severity'],e['rule'],now)).rowcount
             db.execute('UPDATE devices SET last_seen=? WHERE alias=?',(now,alias))
             return count
 

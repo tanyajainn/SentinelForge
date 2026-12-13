@@ -1,0 +1,3 @@
+# Evaluation scope
+
+Run `python -m evaluation.storage_load` from the repository root and `python -m evaluation.expanded` from the agentshield directory. These are synthetic workloads, not independent datasets or live endpoint measurements. The expanded AI cases reuse templates; report category counts and false negatives rather than claiming 56 independent attacks. Storage timing measures sequential durable alert inserts on the current machine, not fleet throughput or concurrent writers. No production configuration is changed. Real-world validation and performance optimization remain separate tasks.

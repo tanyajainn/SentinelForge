@@ -80,6 +80,54 @@ def internal_source(value):
     return None
 
 
+RULE_META.update({
+    'distributed-account-failures': ('SF-105', 'T1110.001', 'medium'),
+    'slow-account-failures': ('SF-106', 'T1110.001', 'medium'),
+    'ipv6-account-failures': ('SF-107', 'T1110.001', 'medium'),
+    'ipv6-password-spray': ('SF-108', 'T1110.003', 'medium'),
+})
+
+
+def ipv6_source(value):
+    if not isinstance(value, str) or '%' in value:
+        return None
+    try:
+        addr = ipaddress.IPv6Address(value.strip())
+    except ValueError:
+        return None
+    if addr.ipv4_mapped or addr.is_multicast or addr.is_loopback or addr.is_link_local or addr.is_unspecified:
+        return None
+    if addr.is_global or addr in ipaddress.IPv6Network('fc00::/7'):
+        return str(addr)
+    return None
+
+
+def extended_account_rules(db, event, account, source, when, threshold, window_minutes):
+    # Reuse existing persistent history and reset-aware emission table.
+    latest = db.execute('SELECT MAX(instant_us) FROM sf_adv_failures WHERE channel=?',
+                        (event.channel,)).fetchone()[0]
+    if latest is not None and when < latest - 300_000_000:
+        return []  # Do not assert extended correlations on substantially late events.
+    findings = []
+    for rule, minutes, minimum, sources, span in (
+        ('distributed-account-failures', window_minutes, threshold, 3, 0),
+        ('slow-account-failures', 360, max(12, threshold * 2), 1, window_minutes * 60_000_000),
+    ):
+        last = db.execute('SELECT last_record FROM sf_adv_emission WHERE rule=? AND channel=? AND source=? AND entity=?',
+                          (rule, event.channel, '*', account)).fetchone()
+        count, distinct, first, end, record = db.execute(
+            'SELECT COUNT(*), COUNT(DISTINCT source), MIN(instant_us), MAX(instant_us), MAX(record_id) '
+            'FROM sf_adv_failures WHERE channel=? AND account=? AND instant_us BETWEEN ? AND ? AND record_id>?',
+            (event.channel, account, when-int(minutes*60_000_000), when, last[0] if last else -1)).fetchone()
+        if count < minimum or distinct < sources or end-first < span:
+            continue
+        db.execute('INSERT OR REPLACE INTO sf_adv_emission VALUES(?,?,?,?,?)',
+                   (rule, event.channel, '*', account, record))
+        findings.append(_make(rule, 'Possible distributed authentication failures' if sources > 1 else 'Possible prolonged authentication failures',
+                              event, matched_count=count, distinct_sources=distinct, window_minutes=minutes))
+    return findings
+
+
 def detect(db, event: Event, threshold=5, window_minutes=10):
     """Return new alerts; call inside Store.ingest_batch's SQLite transaction.
 
@@ -90,7 +138,8 @@ def detect(db, event: Event, threshold=5, window_minutes=10):
     if event.event_id == 4625 and event.channel == 'Security':
         source = safe_source_ip(event.source_ip)
         internal = not source
-        source = source or internal_source(event.source_ip)
+        source = source or internal_source(event.source_ip) or ipv6_source(event.source_ip)
+        ipv6 = bool(source and ":" in source)
         account = _account(event)
         if not source or not account:
             return []
@@ -101,10 +150,10 @@ def detect(db, event: Event, threshold=5, window_minutes=10):
                    (event.channel, event.record_id, when, source, account))
         alerts = []
         cases = [
-            ('internal-account-failures' if internal else 'correlation-account-failures', account,
+            ('ipv6-account-failures' if ipv6 else ('internal-account-failures' if internal else 'correlation-account-failures'), account,
              "COUNT(*)", "AND account=?", (account,),
              f'Repeated authentication failures for {account} from {source}'),
-            ('internal-password-spray' if internal else 'correlation-password-spray', '*',
+            ('ipv6-password-spray' if ipv6 else ('internal-password-spray' if internal else 'correlation-password-spray'), '*',
              "COUNT(DISTINCT account)", "", (),
              f'Possible password spray: distinct accounts targeted from {source}'),
         ]
@@ -132,7 +181,7 @@ def detect(db, event: Event, threshold=5, window_minutes=10):
                        (rule, event.channel, source, entity, last_record))
             alerts.append(_make(rule, title, event, source_ip=source,
                                 matched_count=count, window_minutes=window_minutes))
-        return alerts
+        return alerts + extended_account_rules(db, event, account, source, when, threshold, window_minutes)
 
     if event.event_id == 4688 and event.channel == 'Security':
         parent = event.parent_process or ''
