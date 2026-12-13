@@ -174,3 +174,29 @@ To run the AI security demonstration and evaluation:
 The AI security module currently operates independently of the
 endpoint monitoring runtime. Its synthetic benchmark is not
 evidence of production-grade security.
+
+
+## Unified Security Architecture
+
+SentinelForge combines endpoint monitoring and AI agent
+security through a shared persistent alert store.
+
+- Endpoint collectors: Windows and experimental macOS.
+- AI gateway: tool permissions, prompt screening and approvals.
+- Shared storage: persistent security alerts.
+- Notification layer: email and opt-in enterprise transport.
+- Audit layer: local evidence and AI decision records.
+
+### Unified Demonstration
+
+    python -m sentinelforge.unified_demo
+
+### Validation
+
+- 182 passing automated tests and one skipped.
+- Six successful synthetic endpoint scenarios.
+- 87.5% accuracy across 16 synthetic AI screening samples.
+- Successful gateway and database integration demonstration.
+
+These are development results, not independent security
+certification or production-readiness guarantees.
