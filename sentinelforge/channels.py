@@ -73,6 +73,10 @@ FOLLOW_UP = {
 
 def next_steps(rule):
     advanced_actions = {
+        'distributed-account-failures': 'Ask identity support to investigate failed sign-ins from multiple source addresses.',
+        'slow-account-failures': 'Review prolonged authentication failures and check for outdated saved credentials.',
+        'ipv6-account-failures': 'Verify the IPv6 source and affected account with identity support.',
+        'ipv6-password-spray': 'Review failed sign-ins across accounts associated with the IPv6 source.',
         'internal-account-failures': 'Ask the account owner and IT to verify the internal device and failed sign-ins.',
         'internal-password-spray': 'Ask identity support to review the internal device and affected accounts; shared infrastructure may explain the activity.',
         'correlation-account-failures': 'Check whether the account owner recognizes the failed sign-ins.',
