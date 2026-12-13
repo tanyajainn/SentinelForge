@@ -40,6 +40,28 @@ def scan(store, detector, max_events, quiet=False):
         cursor = store.cursor(channel)
         try:
             events = fetch(channel, cursor, max_events=max_events)
+            oldest = getattr(events, 'oldest', None)
+            newest = getattr(events, 'newest', None)
+            if oldest is not None and newest is not None:
+                # Re-read from zero before resetting cursor: the initial query
+                # filtered out records smaller than the saved high-water mark.
+                if cursor > 0 and newest < cursor:
+                    recovery = fetch(channel, 0, max_events=max_events)
+                    # Fail closed if log changed again during our two queries.
+                    if getattr(recovery, 'newest', None) is None:
+                        raise RuntimeError('Log bounds unavailable during reset recovery')
+                    if recovery.newest < newest:
+                        raise RuntimeError('Log changed again during reset recovery')
+                    action = store.reconcile_log_bounds(
+                        channel, cursor, recovery.oldest, recovery.newest)
+                    if action == 'stale':
+                        raise RuntimeError('Cursor changed during reset recovery; retry scan')
+                    events = recovery
+                    # Detector will reload persisted history, which was reset.
+                else:
+                    action = store.reconcile_log_bounds(channel, cursor, oldest, newest)
+                    if action == 'stale':
+                        raise RuntimeError('Cursor changed during log-bound check; retry scan')
             alerts = store.ingest_batch(channel, events, detector)
         except Exception as exc:
             store.record_channel_check(channel, str(exc)[:400] or type(exc).__name__)
@@ -74,8 +96,10 @@ SERVICE = 'SentinelForge-Gmail'
 
 
 def _powershell(script):
+    child_env = {key: value for key, value in os.environ.items()
+                 if key.upper() not in ('SENTINELFORGE_GMAIL_APP_PASSWORD', 'SENTINELFORGE_GMAIL_FROM')}
     result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
-                            capture_output=True, text=True, timeout=45,
+                            env=child_env, capture_output=True, text=True, timeout=45,
                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if result.returncode:
         raise RuntimeError((result.stderr or result.stdout).strip() or 'Windows Task Scheduler failed')
@@ -88,25 +112,22 @@ def _task_command(command):
 
 
 def load_gmail_credentials(config):
-    """Populate sender credentials for both the interactive CLI and background agent."""
+    """Return (sender, secret) from the OS keyring without exporting it.
+
+    The calling code must pass the tuple directly to SMTP and never log it.
+    """
     if not config or config.get('mode') != 'email':
-        return False
-    sender = config.get('gmail_from', '').strip()
+        return None
+    sender = str(config.get('gmail_from') or '').strip()
     if not sender:
-        return False
+        return None
     try:
         import keyring
         password = keyring.get_password(SERVICE, sender)
     except Exception as exc:
         print(f'Gmail credential lookup failed: {type(exc).__name__}', file=sys.stderr, flush=True)
-        return False
-    if not password:
-        os.environ.pop('SENTINELFORGE_GMAIL_FROM', None)
-        os.environ.pop('SENTINELFORGE_GMAIL_APP_PASSWORD', None)
-        return False
-    os.environ['SENTINELFORGE_GMAIL_FROM'] = sender
-    os.environ['SENTINELFORGE_GMAIL_APP_PASSWORD'] = password
-    return True
+        return None
+    return (sender, password) if password else None
 
 
 def setup():
@@ -191,6 +212,11 @@ def agent():
                         count, failed = scan(store, detector, 500, quiet=True)
                         print(f'Scan complete: {count} alerts, {len(failed)} failed channels', flush=True)
                         deliver_configured_email(store)
+                        try:
+                            from .endpoint_upload import tick
+                            tick(store.db, data / "enterprise.json")
+                        except Exception as exc:
+                            print(f"Enterprise upload paused: {type(exc).__name__}", flush=True)
                     except Exception:
                         traceback.print_exc()
                     time.sleep(10)
@@ -209,10 +235,14 @@ def deliver_configured_email(store):
             config = load_config()
         if not config:
             return
-        if not load_gmail_credentials(config):
+        credentials = load_gmail_credentials(config)
+        if not credentials:
             print('Email paused: Gmail credentials unavailable.', file=sys.stderr, flush=True)
             return
-        deliver_channels(store, config)
+        deliver_channels(store, config, credentials=credentials)
+        if config.get("digest_hours") is not None and store.is_baselined():
+            from .digest import tick
+            tick(store.db, config, credentials)
     except Exception as exc:
         print(f'Email paused: {type(exc).__name__}: {exc}', file=sys.stderr, flush=True)
 
@@ -236,7 +266,7 @@ def task_action(command):
 
 
 # SENTINELFORGE_SMTP_BACKOFF_V1
-def deliver_channels(store, config, max_deliveries=25):
+def deliver_channels(store, config, max_deliveries=25, credentials=None):
     """Deliver queued alerts with persistent SMTP retry protection."""
     import json
     import math
@@ -248,7 +278,7 @@ def deliver_channels(store, config, max_deliveries=25):
         return
 
     try:
-        check_config(config)
+        check_config(config, credentials=credentials)
     except ValueError as exc:
         print("NOTIFICATIONS PAUSED:", exc, flush=True)
         return
@@ -277,13 +307,36 @@ def deliver_channels(store, config, max_deliveries=25):
         os.replace(tmp, state_path)
 
     for channel in enabled_channels(config):
-        for alert_id, alert in store.channel_pending(channel, max_deliveries):
+        for _ in range(max_deliveries):
+            claim = store.claim_notification(channel)
+            if claim is None:
+                break
+            alert_id, alert, claim_token = claim
             try:
-                send(channel, alert, config)
+                if credentials is None:
+                    send(channel, alert, config)  # legacy caller compatibility
+                else:
+                    send(channel, alert, config, credentials=credentials)
 
             except Exception as exc:
-                error = str(exc)[:400] or type(exc).__name__
-                store.channel_result(alert_id, channel, error)
+                import smtplib
+                # Authentication and transport failures affect the whole service.
+                # An invalid destination or permanent message rejection affects
+                # only this alert; do not starve unrelated critical alerts.
+                permanent = isinstance(exc, (ValueError, smtplib.SMTPRecipientsRefused))
+                if (isinstance(exc, smtplib.SMTPResponseException)
+                        and not isinstance(exc, smtplib.SMTPAuthenticationError)
+                        and 500 <= exc.smtp_code < 600):
+                    permanent = True
+                # Do not persist raw SMTP error bodies, which may contain PII.
+                error = type(exc).__name__ if permanent else (str(exc)[:400] or type(exc).__name__)
+                if permanent:
+                    if not store.finish_notification(
+                            alert_id, channel, claim_token, error, permanent=True):
+                        raise RuntimeError('Email lease ownership lost during failure acknowledgement')
+                    print(f'EMAIL PERMANENT FAILURE alert #{alert_id}: {error}; continuing queue',
+                          flush=True)
+                    continue
 
                 failures += 1
                 delay = min(14400, 300 * (2 ** min(failures - 1, 5)))
@@ -295,9 +348,14 @@ def deliver_channels(store, config, max_deliveries=25):
                     "authentication" in error.lower()):
                     delay = max(delay, 3600)
 
+                deadline = time.time() + delay
+                if not store.finish_notification(
+                        alert_id, channel, claim_token, error,
+                        retry_after=deadline, max_attempts=8):
+                    raise RuntimeError('Email lease ownership lost during failure acknowledgement')
                 save_state({
                     "failures": failures,
-                    "next_attempt": time.time() + delay
+                    "next_attempt": deadline
                 })
 
                 print(
@@ -308,7 +366,8 @@ def deliver_channels(store, config, max_deliveries=25):
                 )
                 return
 
-            store.channel_result(alert_id, channel)
+            if not store.finish_notification(alert_id, channel, claim_token):
+                raise RuntimeError('Email lease ownership lost after SMTP submission')
             save_state({"failures": 0, "next_attempt": 0})
             failures = 0
             print(f"NOTIFIED {channel} alert #{alert_id}", flush=True)
@@ -357,7 +416,7 @@ def run_self_test(store, timeout=75, sleep=time.sleep, monotonic=time.monotonic)
 
 def main():
     parser = argparse.ArgumentParser(description='SentinelForge: local Windows detection and email alerting')
-    parser.add_argument('command', nargs='?', default='status', choices=['pilot-report','export-csv','dashboard','scan','watch','demo','status','notify-pending','setup','baseline-notifications','agent','start','stop','uninstall','self-test'])
+    parser.add_argument('command', nargs='?', default='status', choices=['enterprise-enable','profile-plan','pilot-report','export-csv','export-jsonl','dashboard','scan','watch','demo','status','notify-pending','setup','baseline-notifications','agent','start','stop','uninstall','self-test'])
     parser.add_argument('--db', default=str(Path.home() / 'SentinelForgeData' / 'events.sqlite3'))
     parser.add_argument('--threshold', type=int, default=5)
     parser.add_argument('--interval', type=int, default=60, help='watch polling interval in seconds (minimum 30)')
@@ -371,7 +430,40 @@ def main():
     parser.add_argument('--from-date', type=date.fromisoformat, help='first UTC alert date (YYYY-MM-DD)')
     parser.add_argument('--to-date', type=date.fromisoformat, help='last UTC alert date (YYYY-MM-DD)')
     parser.add_argument('--local-only', action='store_true', help='collect without endpoint email in scan/watch mode')
+    parser.add_argument('--profile', choices=['personal','enterprise'])
+    parser.add_argument('--endpoint-alias')
+    parser.add_argument('--profile-output')
+    parser.add_argument("--enterprise-url")
+    parser.add_argument("--enterprise-ca")
     args = parser.parse_args()
+    if args.command == "enterprise-enable":
+        if os.name != "nt" or not args.endpoint_alias or not args.enterprise_url:
+            parser.error("enterprise-enable requires Windows, --endpoint-alias and --enterprise-url")
+        from .endpoint_upload import configure
+        data = config_path().parent
+        store = Store(str(data / "events.sqlite3"))
+        try:
+            configure(data, store.db, args.endpoint_alias, args.enterprise_url, args.enterprise_ca)
+        finally:
+            store.db.close()
+        print("Enterprise delivery enabled for future alerts.")
+        return
+    if args.enterprise_url or args.enterprise_ca:
+        parser.error("Enterprise options require enterprise-enable")
+    if args.command == 'profile-plan':
+        from .profiles import deployment_plan, save_plan
+        import json
+        if not args.profile:
+            parser.error('profile-plan requires --profile')
+        try:
+            plan = (save_plan(args.profile_output, args.profile, args.endpoint_alias)
+                    if args.profile_output else deployment_plan(args.profile, args.endpoint_alias))
+        except (ValueError, OSError) as error:
+            parser.error(str(error))
+        print(json.dumps(plan, indent=2))
+        return
+    if args.profile or args.endpoint_alias or args.profile_output:
+        parser.error('profile options require profile-plan')
     if args.local_only and args.command not in ('scan','watch'):
         parser.error('--local-only requires scan or watch')
     if args.command != 'pilot-report' and (args.from_date or args.to_date):
@@ -387,6 +479,11 @@ def main():
             print(pilot_report(args.db, args.from_date, args.to_date))
         except (OSError, sqlite3.Error) as error:
             parser.exit(1, f'Unable to generate report: {error}\n')
+        return
+    if args.command == 'export-jsonl':
+        from .export_jsonl import export
+        path, count = export(args.db)
+        print(f'Exported {count} alerts to {path}')
         return
     if args.command == 'export-csv':
         from .reporting import export_csv
@@ -488,8 +585,15 @@ def main():
         return
     if args.command == 'notify-pending':
         config = load_config()
-        load_gmail_credentials(config)
-        deliver_channels(store, config)
+        credentials = load_gmail_credentials(config)
+        if not credentials:
+            print('NOTIFICATIONS PAUSED: Gmail credentials unavailable.', file=sys.stderr)
+            store.db.close()
+            sys.exit(2)
+        deliver_channels(store, config, credentials=credentials)
+        if config.get("digest_hours") is not None and store.is_baselined():
+            from .digest import tick
+            tick(store.db, config, credentials)
         store.db.close()
         return
     if os.name != 'nt':

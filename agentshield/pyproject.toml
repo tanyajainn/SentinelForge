@@ -1,0 +1,14 @@
+﻿[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentshield-security"
+version = "0.1.0"
+description = "Policy enforcement and security monitoring for AI agents"
+requires-python = ">=3.11"
+dependencies = []
+readme = "README.md"
+
+[tool.setuptools.packages.find]
+include = ["agentshield*"]

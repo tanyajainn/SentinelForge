@@ -148,3 +148,83 @@ and system launch daemon plist files, then records additions, edits and removals
 in ~/SentinelForgeData/events.sqlite3. Legitimate software updates can trigger
 these findings. Use the same campus publisher with a mounted share. This preview
 covers launch configuration changes only. Native Mac installation awaits validation.
+
+## AI Agent Security
+
+SentinelForge includes an experimental AI agent security module
+providing default-deny tool authorization, argument validation,
+prompt injection screening, sensitive data protection, human
+approval gates and HMAC-chained security auditing.
+
+See [AI security documentation](agentshield/README.md).
+
+To run the AI security demonstration and evaluation:
+
+    cd agentshield
+    python -m examples.demo
+    python -m evaluation.benchmark
+    python -m unittest discover -s tests -v
+
+The AI security module currently operates independently of the
+endpoint monitoring runtime. Its synthetic benchmark is not
+evidence of production-grade security.
+
+## AI Agent Security
+
+SentinelForge includes an experimental AI agent security module
+providing default-deny tool authorization, argument validation,
+prompt injection screening, sensitive data protection, human
+approval gates and HMAC-chained security auditing.
+
+See [AI security documentation](agentshield/README.md).
+
+To run the AI security demonstration and evaluation:
+
+    cd agentshield
+    python -m examples.demo
+    python -m evaluation.benchmark
+    python -m unittest discover -s tests -v
+
+The AI security module currently operates independently of the
+endpoint monitoring runtime. Its synthetic benchmark is not
+evidence of production-grade security.
+
+
+## Unified Security Architecture
+
+SentinelForge combines endpoint monitoring and AI agent
+security through a shared persistent alert store.
+
+- Endpoint collectors: Windows and experimental macOS.
+- AI gateway: tool permissions, prompt screening and approvals.
+- Shared storage: persistent security alerts.
+- Notification layer: email and opt-in enterprise transport.
+- Audit layer: local evidence and AI decision records.
+
+### Unified Demonstration
+
+    python -m sentinelforge.unified_demo
+
+### Validation
+
+- 182 passing automated tests and one skipped.
+- Six successful synthetic endpoint scenarios.
+- 87.5% accuracy across 16 synthetic AI screening samples.
+- Successful gateway and database integration demonstration.
+
+These are development results, not independent security
+certification or production-readiness guarantees.
+
+## Unified Installation
+
+Requires Python 3.11 or newer.
+
+    python -m pip install .
+    sentinelforge --help
+    sentinelforge-demo
+
+Both endpoint and AI security modules are included
+in the same Python distribution.
+
+Windows endpoint deployment still requires appropriate
+permissions and platform-specific configuration.

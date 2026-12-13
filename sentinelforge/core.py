@@ -31,7 +31,6 @@ RULES = {
     4624: ('info', 'Successful Windows logon'),
 }
 
-@dataclass
 class Event:
     channel: str
     record_id: int
@@ -45,6 +44,11 @@ class Event:
     target_username: str | None = None
     logon_type: int | None = None
     target_domain: str | None = None
+feature/unified-security-platform
+    process_name: str | None = None
+    parent_process: str | None = None
+    command_line: str | None = None
+    script_block: str | None = None
     target_sid: str | None = None
     member_sid: str | None = None
     workstation_name: str | None = None
@@ -63,18 +67,36 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.execute('CREATE TABLE IF NOT EXISTS defender_detections (detection_id TEXT PRIMARY KEY, record_id INTEGER NOT NULL, observed TEXT NOT NULL)')
         self.db.execute('CREATE TABLE IF NOT EXISTS cursor (channel TEXT PRIMARY KEY, record_id INTEGER NOT NULL)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS log_discontinuities ('
+                        'channel TEXT NOT NULL, kind TEXT NOT NULL, old_cursor INTEGER NOT NULL, '
+                        'oldest INTEGER NOT NULL, newest INTEGER NOT NULL, observed TEXT NOT NULL, '
+                        'PRIMARY KEY(channel,kind,old_cursor,oldest,newest))')
         self.db.execute('CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY, timestamp TEXT, severity TEXT, rule TEXT, payload TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS delivery (alert_id INTEGER PRIMARY KEY, sent_at TEXT, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, FOREIGN KEY(alert_id) REFERENCES alerts(id))')
         self.db.execute('CREATE TABLE IF NOT EXISTS notification_state (alert_id INTEGER NOT NULL, channel TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, updated_at TEXT, PRIMARY KEY(alert_id, channel))')
         self.db.execute('CREATE TABLE IF NOT EXISTS notification_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+        # Upgrade old databases in place; leases live alongside notification status.
+        # SQLite transactions serialize competing claims across processes.
+        columns = {row[1] for row in self.db.execute('PRAGMA table_info(notification_state)')}
+        if 'lease_owner' not in columns:
+            self.db.execute('ALTER TABLE notification_state ADD COLUMN lease_owner TEXT')
+        if 'lease_until' not in columns:
+            self.db.execute('ALTER TABLE notification_state ADD COLUMN lease_until REAL')
+        if 'next_attempt' not in columns:
+            self.db.execute('ALTER TABLE notification_state ADD COLUMN next_attempt REAL')
         self.db.execute('CREATE TABLE IF NOT EXISTS channel_health (channel TEXT PRIMARY KEY, checked_at TEXT NOT NULL, last_success TEXT, error TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS emailed_config_changes (fingerprint TEXT PRIMARY KEY, queued_at REAL NOT NULL)')
         self.db.execute('CREATE TABLE IF NOT EXISTS detector_state (channel TEXT PRIMARY KEY, failures TEXT NOT NULL, last_burst TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS source_failure_state (channel TEXT NOT NULL, source_ip TEXT NOT NULL, failures TEXT NOT NULL, last_burst TEXT, PRIMARY KEY(channel,source_ip))')
+ feature/unified-security-platform
+        from .advanced import init
+        init(self.db)
+=======
         self.db.execute('CREATE TABLE IF NOT EXISTS correlation_evidence (channel TEXT NOT NULL,record_id INTEGER NOT NULL,event_id INTEGER NOT NULL, instant_us INTEGER NOT NULL,source_ip TEXT,account_key TEXT,sid TEXT, PRIMARY KEY(channel,record_id))')
         self.db.execute('CREATE INDEX IF NOT EXISTS idx_correlation_ip ON correlation_evidence(channel,event_id,source_ip,account_key,instant_us)')
         self.db.execute('CREATE INDEX IF NOT EXISTS idx_correlation_account_sid ON correlation_evidence(channel,event_id,sid,instant_us)')
         self.db.execute('CREATE TABLE IF NOT EXISTS correlation_emissions (channel TEXT NOT NULL,rule TEXT NOT NULL,entity TEXT NOT NULL, last_record_id INTEGER NOT NULL,PRIMARY KEY(channel,rule,entity))')
+ main
         self.db.commit()
 
     def is_baselined(self):
@@ -94,6 +116,97 @@ class Store:
             raise RuntimeError('Run baseline-notifications before sending alerts')
         baseline_id = int(row[0])
         return [(i, Alert(**json.loads(payload))) for i,payload in self.db.execute("SELECT a.id,a.payload FROM alerts a LEFT JOIN notification_state n ON n.alert_id=a.id AND n.channel=? WHERE a.id>? AND (n.status IS NULL OR n.status='failed') ORDER BY a.id LIMIT ?",(channel,baseline_id,limit))]
+
+    def claim_notification(self, channel, lease_seconds=120, now=None):
+        """Claim one eligible alert atomically; return (id, Alert, token) or None.
+
+        Unacknowledged leases may be reclaimed after expiry. This is at-least-once
+        delivery; SMTP acceptance immediately before a crash can still duplicate.
+        """
+        import uuid
+        if lease_seconds <= 0:
+            raise ValueError('lease_seconds must be positive')
+        moment = time.time() if now is None else float(now)
+        token = uuid.uuid4().hex
+        # BEGIN IMMEDIATE serializes competing writers even in rollback mode.
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            row = self.db.execute(
+                "SELECT value FROM notification_meta WHERE key='baseline'"
+            ).fetchone()
+            if row is None:
+                raise RuntimeError('Run baseline-notifications before sending alerts')
+            candidate = self.db.execute(
+                "SELECT a.id,a.payload FROM alerts a "
+                "LEFT JOIN notification_state n "
+                "ON n.alert_id=a.id AND n.channel=? "
+                "WHERE a.id>? AND (n.status IS NULL "
+                "OR (n.status='failed' AND (n.next_attempt IS NULL OR n.next_attempt <= ?)) "
+                "OR (n.status='leased' AND n.lease_until <= ?)) "
+                "ORDER BY a.id LIMIT 1",
+                (channel, int(row[0]), moment, moment),
+            ).fetchone()
+            if candidate is None:
+                self.db.commit()
+                return None
+            alert_id, payload = candidate
+            self.db.execute(
+                "INSERT INTO notification_state "
+                "(alert_id,channel,status,attempts,updated_at,lease_owner,lease_until) "
+                "VALUES (?,?,'leased',0,?,?,?) "
+                "ON CONFLICT(alert_id,channel) DO UPDATE SET "
+                "status='leased', updated_at=excluded.updated_at, "
+                "lease_owner=excluded.lease_owner, lease_until=excluded.lease_until",
+                (alert_id, channel, datetime.now(timezone.utc).isoformat(),
+                 token, moment + lease_seconds),
+            )
+            self.db.commit()
+            return alert_id, Alert(**json.loads(payload)), token
+        except BaseException:
+            self.db.rollback()
+            raise
+
+    def finish_notification(self, alert_id, channel, token, error=None, permanent=False,
+                            retry_after=None, max_attempts=8):
+        """Complete only a claim owned by token, with durable retry scheduling.
+
+        Defaults retain the legacy immediate-retry API for existing callers.
+        The SMTP worker supplies retry_after after a transient failure.
+        Exceeded retries become 'exhausted' (not silently discarded).
+        """
+        if permanent and error is None:
+            raise ValueError('Permanent failure requires an error')
+        if type(max_attempts) is not int or max_attempts < 1:
+            raise ValueError('max_attempts must be a positive integer')
+        if retry_after is not None:
+            import math
+            if (type(retry_after) not in (int, float)
+                    or not math.isfinite(retry_after) or retry_after < 0):
+                raise ValueError('retry_after must be a nonnegative finite timestamp')
+            if error is None or permanent:
+                raise ValueError('retry_after requires a transient error')
+        with self.db:
+            row = self.db.execute(
+                "SELECT attempts FROM notification_state WHERE alert_id=? AND channel=? "
+                "AND status='leased' AND lease_owner=?",
+                (alert_id, channel, token),
+            ).fetchone()
+            if row is None:
+                return False
+            attempts = row[0] + 1
+            status = ('permanent_failed' if permanent else
+                      'sent' if error is None else
+                      'exhausted' if attempts >= max_attempts else 'failed')
+            next_attempt = retry_after if status == 'failed' else None
+            updated = self.db.execute(
+                "UPDATE notification_state SET status=?, attempts=attempts+1, "
+                "last_error=?, updated_at=?, lease_owner=NULL, lease_until=NULL, "
+                "next_attempt=? WHERE alert_id=? AND channel=? AND status='leased' "
+                "AND lease_owner=?",
+                (status, error, datetime.now(timezone.utc).isoformat(), next_attempt,
+                 alert_id, channel, token),
+            )
+            return updated.rowcount == 1
 
     def channel_result(self, alert_id, channel, error=None):
         with self.db:
@@ -146,6 +259,54 @@ class Store:
     def cursor(self, channel: str) -> int:
         row = self.db.execute('SELECT record_id FROM cursor WHERE channel=?', (channel,)).fetchone()
         return row[0] if row else 0
+
+    def reconcile_log_bounds(self, channel, expected_cursor, oldest, newest):
+        """Record a gap or reset the cursor atomically; never silently treat it healthy.
+
+        The bounds are unfiltered. A gap is possible evidence loss, not proof that
+        a matching security event was lost. Returns 'reset', 'gap', 'ok' or 'stale'.
+        """
+        if oldest is None or newest is None:
+            return 'ok'  # Empty log cannot establish its previous generation.
+        if not (0 <= oldest <= newest):
+            raise ValueError('Invalid event-log bounds')
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            actual = self.cursor(channel)
+            if actual != expected_cursor:
+                self.db.commit()
+                return 'stale'
+            reset = actual > 0 and newest < actual
+            gap = actual > 0 and oldest > actual + 1
+            if not reset and not gap:
+                self.db.commit()
+                return 'ok'
+            kind = 'reset' if reset else 'retention-gap'
+            now = datetime.now(timezone.utc).isoformat()
+            inserted = self.db.execute(
+                'INSERT OR IGNORE INTO log_discontinuities VALUES (?,?,?,?,?,?)',
+                (channel, kind, actual, oldest, newest, now)
+            ).rowcount
+            if inserted:
+                self._insert_alert(Alert(
+                    'monitor-log-discontinuity', 'critical' if reset else 'high',
+                    f'Event log {kind} detected: {channel}', now,
+                    [{'channel': channel, 'kind': kind, 'previous_cursor': actual,
+                      'oldest_record': oldest, 'newest_record': newest,
+                      'note': 'Previously deleted or overwritten events cannot be recovered locally.'}]
+                ))
+            if reset:
+                # All cursor/history changes commit with the incident marker.
+                self.db.execute('UPDATE cursor SET record_id=0 WHERE channel=?', (channel,))
+                self.db.execute('DELETE FROM detector_state WHERE channel=?', (channel,))
+                self.db.execute('DELETE FROM source_failure_state WHERE channel=?', (channel,))
+                self.db.execute('DELETE FROM sf_adv_failures WHERE channel=?', (channel,))
+                self.db.execute('DELETE FROM sf_adv_emission WHERE channel=?', (channel,))
+            self.db.commit()
+            return kind if not reset else 'reset'
+        except BaseException:
+            self.db.rollback()
+            raise
 
     def advance(self, channel: str, record_id: int):
         self.db.execute('INSERT INTO cursor(channel,record_id) VALUES(?,?) ON CONFLICT(channel) DO UPDATE SET record_id=max(record_id,excluded.record_id)', (channel, record_id))
@@ -202,7 +363,21 @@ class Store:
                 if event.channel != channel:
                     raise ValueError(f'Unexpected event channel: {event.channel}')
                 new_alerts = detector.process(event)
+feature/unified-security-platform
+                from .advanced import detect
+                advanced_alerts = detect(self.db, event, detector.threshold, detector.window.total_seconds()/60)
+                # Keep the legacy alert identity and avoid duplicate notifications.
+                legacy = next((a for a in new_alerts if a.rule == 'event-4625-source'), None)
+                for finding in advanced_alerts:
+                    if legacy is not None and finding.rule.startswith('correlation-'):
+                        legacy.evidence[0].setdefault('correlations', []).append({
+                            'rule': finding.rule, 'title': finding.title,
+                            **{k: finding.evidence[0][k] for k in ('rule_id','attack_id','matched_count','window_minutes')}})
+                    else:
+                        new_alerts.append(finding)
+=======
                 new_alerts.extend(self._correlate_event(event, detector))
+
                 for alert in new_alerts:
                     key = (event.detection_id or '').strip().lower()
                     if key and event.event_id == 1116:

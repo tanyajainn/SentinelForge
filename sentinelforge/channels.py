@@ -12,7 +12,7 @@ def enabled_channels(config):
     return ["email"]
 
 
-def check_config(config):
+def check_config(config, credentials=None):
     if config.get("mode") != "email":
         raise ValueError(
             "Only email notifications are supported. Run setup."
@@ -21,10 +21,15 @@ def check_config(config):
     if not config.get("email_to"):
         raise ValueError("Email recipient is missing.")
 
-    if not os.getenv("SENTINELFORGE_GMAIL_FROM"):
+    # Explicit credentials are used by the agent. Environment credentials are
+    # accepted for backwards-compatible callers, but are never set by the agent.
+    sender, password = credentials if credentials is not None else (
+        os.getenv('SENTINELFORGE_GMAIL_FROM'),
+        os.getenv('SENTINELFORGE_GMAIL_APP_PASSWORD'),
+    )
+    if not sender:
         raise ValueError("Gmail sender is not configured.")
-
-    if not os.getenv("SENTINELFORGE_GMAIL_APP_PASSWORD"):
+    if not password:
         raise ValueError("Gmail App Password is not configured.")
 
 
@@ -67,6 +72,19 @@ FOLLOW_UP = {
 
 
 def next_steps(rule):
+    advanced_actions = {
+        'internal-account-failures': 'Ask the account owner and IT to verify the internal device and failed sign-ins.',
+        'internal-password-spray': 'Ask identity support to review the internal device and affected accounts; shared infrastructure may explain the activity.',
+        'correlation-account-failures': 'Check whether the account owner recognizes the failed sign-ins.',
+        'correlation-password-spray': 'Ask identity support to review failures across the affected accounts.',
+        'process-suspicious-parent': 'Check whether the document or email legitimately launched a shell.',
+        'process-shadow-deletion': 'Check whether an authorized backup or maintenance task requested this change.',
+        'powershell-obfuscated': 'Ask endpoint support to review the script in the local evidence.',
+        'powershell-download-execute': 'Check whether the script and its download source were authorized.',
+        'defender-exclusion-change': 'Check the exclusion against approved security settings.',
+    }
+    if rule in advanced_actions:
+        return advanced_actions[rule], 'If unexplained, contact IT or a trusted security professional. Do not assume compromise from this alert alone.'
     first = REVIEW_ACTIONS.get(rule, 'Review the alert and its source record in the local investigation export.')
     if rule in {'event-4720', 'event-4722', 'event-4726', 'event-4728', 'event-4732'}:
         follow = 'If the change was unexpected, give identity support the record reference and the access request you checked.'
@@ -248,11 +266,20 @@ def format_alert(alert):
     return subject, '\n'.join(lines)
 
 
-def send_email(alert, config):
-    check_config(config)
+def send_email(alert, config, credentials=None):
+    subject, body = format_alert(alert)
+    return send_text_email(subject, body, config, credentials)
+
+
+def send_text_email(subject, body, config, credentials=None):
+    check_config(config, credentials=credentials)
+    sender, password = credentials if credentials is not None else (
+        os.environ["SENTINELFORGE_GMAIL_FROM"],
+        os.environ["SENTINELFORGE_GMAIL_APP_PASSWORD"],
+    )
 
     msg = EmailMessage()
-    msg["From"] = os.environ["SENTINELFORGE_GMAIL_FROM"]
+    msg["From"] = sender
     import sys
     from importlib.util import find_spec
     if getattr(sys, "frozen", False) and find_spec("sentinelforge._local_mail_policy") is not None:
@@ -260,7 +287,6 @@ def send_email(alert, config):
         msg["To"] = RECIPIENT
     else:
         msg["To"] = config["email_to"]
-    subject, body = format_alert(alert)
     host = os.environ.get("COMPUTERNAME") or "Windows laptop"
     msg["Subject"] = f"{subject} | {host}"
     msg.set_content(body)
@@ -282,10 +308,7 @@ def send_email(alert, config):
                     server.ehlo()
                     server.starttls(context=ctx)
                     server.ehlo()
-                server.login(
-                    os.environ["SENTINELFORGE_GMAIL_FROM"],
-                    os.environ["SENTINELFORGE_GMAIL_APP_PASSWORD"],
-                )
+                server.login(sender, password)
                 submission_started = True
                 server.send_message(msg)
                 accepted = True
@@ -304,7 +327,7 @@ def send_email(alert, config):
     raise RuntimeError("SMTP delivery failed: " + "; ".join(errors))
 
 
-def send(channel, alert, config):
+def send(channel, alert, config, credentials=None):
     if channel != "email":
         raise ValueError("Unsupported notification channel.")
-    return send_email(alert, config)
+    return send_email(alert, config, credentials=credentials)
