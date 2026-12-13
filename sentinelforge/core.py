@@ -44,6 +44,11 @@ class Event:
     source_ip: str | None = None
     target_username: str | None = None
     logon_type: int | None = None
+    target_domain: str | None = None
+    process_name: str | None = None
+    parent_process: str | None = None
+    command_line: str | None = None
+    script_block: str | None = None
 
 @dataclass
 class Alert:
@@ -80,6 +85,8 @@ class Store:
         self.db.execute('CREATE TABLE IF NOT EXISTS emailed_config_changes (fingerprint TEXT PRIMARY KEY, queued_at REAL NOT NULL)')
         self.db.execute('CREATE TABLE IF NOT EXISTS detector_state (channel TEXT PRIMARY KEY, failures TEXT NOT NULL, last_burst TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS source_failure_state (channel TEXT NOT NULL, source_ip TEXT NOT NULL, failures TEXT NOT NULL, last_burst TEXT, PRIMARY KEY(channel,source_ip))')
+        from .advanced import init
+        init(self.db)
         self.db.commit()
 
     def is_baselined(self):
@@ -283,6 +290,8 @@ class Store:
                 self.db.execute('UPDATE cursor SET record_id=0 WHERE channel=?', (channel,))
                 self.db.execute('DELETE FROM detector_state WHERE channel=?', (channel,))
                 self.db.execute('DELETE FROM source_failure_state WHERE channel=?', (channel,))
+                self.db.execute('DELETE FROM sf_adv_failures WHERE channel=?', (channel,))
+                self.db.execute('DELETE FROM sf_adv_emission WHERE channel=?', (channel,))
             self.db.commit()
             return kind if not reset else 'reset'
         except BaseException:
@@ -344,6 +353,17 @@ class Store:
                 if event.channel != channel:
                     raise ValueError(f'Unexpected event channel: {event.channel}')
                 new_alerts = detector.process(event)
+                from .advanced import detect
+                advanced_alerts = detect(self.db, event, detector.threshold, detector.window.total_seconds()/60)
+                # Keep the legacy alert identity and avoid duplicate notifications.
+                legacy = next((a for a in new_alerts if a.rule == 'event-4625-source'), None)
+                for finding in advanced_alerts:
+                    if legacy is not None and finding.rule.startswith('correlation-'):
+                        legacy.evidence[0].setdefault('correlations', []).append({
+                            'rule': finding.rule, 'title': finding.title,
+                            **{k: finding.evidence[0][k] for k in ('rule_id','attack_id','matched_count','window_minutes')}})
+                    else:
+                        new_alerts.append(finding)
                 for alert in new_alerts:
                     key = (event.detection_id or '').strip().lower()
                     if key and event.event_id == 1116:

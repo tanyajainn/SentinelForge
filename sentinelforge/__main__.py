@@ -408,7 +408,7 @@ def run_self_test(store, timeout=75, sleep=time.sleep, monotonic=time.monotonic)
 
 def main():
     parser = argparse.ArgumentParser(description='SentinelForge: local Windows detection and email alerting')
-    parser.add_argument('command', nargs='?', default='status', choices=['pilot-report','export-csv','dashboard','scan','watch','demo','status','notify-pending','setup','baseline-notifications','agent','start','stop','uninstall','self-test'])
+    parser.add_argument('command', nargs='?', default='status', choices=['pilot-report','export-csv','export-jsonl','dashboard','scan','watch','demo','status','notify-pending','setup','baseline-notifications','agent','start','stop','uninstall','self-test'])
     parser.add_argument('--db', default=str(Path.home() / 'SentinelForgeData' / 'events.sqlite3'))
     parser.add_argument('--threshold', type=int, default=5)
     parser.add_argument('--interval', type=int, default=60, help='watch polling interval in seconds (minimum 30)')
@@ -438,6 +438,11 @@ def main():
             print(pilot_report(args.db, args.from_date, args.to_date))
         except (OSError, sqlite3.Error) as error:
             parser.exit(1, f'Unable to generate report: {error}\n')
+        return
+    if args.command == 'export-jsonl':
+        from .export_jsonl import export
+        path, count = export(args.db)
+        print(f'Exported {count} alerts to {path}')
         return
     if args.command == 'export-csv':
         from .reporting import export_csv

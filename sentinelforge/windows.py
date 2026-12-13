@@ -15,8 +15,9 @@ class EventBatch(list):
 
 
 CHANNELS = {
-    'Security': [4625, 4624, 4720, 4728, 4732, 4697, 1102, 4719, 4698, 4722, 4726, 4740],
+    'Security': [4625, 4624, 4720, 4728, 4732, 4697, 1102, 4719, 4698, 4722, 4726, 4740, 4688],
     'System': [7045],
+    'Microsoft-Windows-PowerShell/Operational': [4104],
     'Microsoft-Windows-Windows Defender/Operational': [1116, 1117, 1118, 5001, 5007, 5013],
 }
 
@@ -50,12 +51,12 @@ $events = @(Get-WinEvent -LogName '{channel}' -FilterXPath '{xpath}' -Oldest -Ma
 }}
 $records = @($events | ForEach-Object {{
 $fields = @{{}}
-if ($_.Id -in 4625,1116,1117,1118) {{
+if ($_.Id -in 4625,1116,1117,1118,4688,4104) {{
     foreach ($node in ([xml]$_.ToXml()).Event.EventData.Data) {{
         $fields[$node.GetAttribute('Name')] = $node.InnerText
     }}
 }}
-[pscustomobject]@{{source_ip=$fields['IpAddress'];target_username=$fields['TargetUserName'];logon_type=$fields['LogonType'];detection_id=$fields['Detection ID'];action_name=$fields['Action Name'];channel=$_.LogName;record_id=[long]$_.RecordId;event_id=[int]$_.Id;timestamp=$_.TimeCreated.ToUniversalTime().ToString('o');provider=$_.ProviderName;message=($_.Message | Out-String).Trim()}} }})
+[pscustomobject]@{{target_domain=$fields['TargetDomainName'];process_name=$fields['NewProcessName'];parent_process=$fields['ParentProcessName'];command_line=$fields['CommandLine'];script_block=$fields['ScriptBlockText'];source_ip=$fields['IpAddress'];target_username=$fields['TargetUserName'];logon_type=$fields['LogonType'];detection_id=$fields['Detection ID'];action_name=$fields['Action Name'];channel=$_.LogName;record_id=[long]$_.RecordId;event_id=[int]$_.Id;timestamp=$_.TimeCreated.ToUniversalTime().ToString('o');provider=$_.ProviderName;message=($_.Message | Out-String).Trim()}} }})
 [pscustomobject]@{{oldest=$oldestId;newest=$newestId;events=$records}} | ConvertTo-Json -Depth 5 -Compress
 '''
     child_env = {key: value for key, value in os.environ.items()
