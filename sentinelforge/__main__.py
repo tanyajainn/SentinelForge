@@ -212,6 +212,11 @@ def agent():
                         count, failed = scan(store, detector, 500, quiet=True)
                         print(f'Scan complete: {count} alerts, {len(failed)} failed channels', flush=True)
                         deliver_configured_email(store)
+                        try:
+                            from .endpoint_upload import tick
+                            tick(store.db, data / "enterprise.json")
+                        except Exception as exc:
+                            print(f"Enterprise upload paused: {type(exc).__name__}", flush=True)
                     except Exception:
                         traceback.print_exc()
                     time.sleep(10)
@@ -408,7 +413,7 @@ def run_self_test(store, timeout=75, sleep=time.sleep, monotonic=time.monotonic)
 
 def main():
     parser = argparse.ArgumentParser(description='SentinelForge: local Windows detection and email alerting')
-    parser.add_argument('command', nargs='?', default='status', choices=['profile-plan','pilot-report','export-csv','export-jsonl','dashboard','scan','watch','demo','status','notify-pending','setup','baseline-notifications','agent','start','stop','uninstall','self-test'])
+    parser.add_argument('command', nargs='?', default='status', choices=['enterprise-enable','profile-plan','pilot-report','export-csv','export-jsonl','dashboard','scan','watch','demo','status','notify-pending','setup','baseline-notifications','agent','start','stop','uninstall','self-test'])
     parser.add_argument('--db', default=str(Path.home() / 'SentinelForgeData' / 'events.sqlite3'))
     parser.add_argument('--threshold', type=int, default=5)
     parser.add_argument('--interval', type=int, default=60, help='watch polling interval in seconds (minimum 30)')
@@ -425,7 +430,23 @@ def main():
     parser.add_argument('--profile', choices=['personal','enterprise'])
     parser.add_argument('--endpoint-alias')
     parser.add_argument('--profile-output')
+    parser.add_argument("--enterprise-url")
+    parser.add_argument("--enterprise-ca")
     args = parser.parse_args()
+    if args.command == "enterprise-enable":
+        if os.name != "nt" or not args.endpoint_alias or not args.enterprise_url:
+            parser.error("enterprise-enable requires Windows, --endpoint-alias and --enterprise-url")
+        from .endpoint_upload import configure
+        data = config_path().parent
+        store = Store(str(data / "events.sqlite3"))
+        try:
+            configure(data, store.db, args.endpoint_alias, args.enterprise_url, args.enterprise_ca)
+        finally:
+            store.db.close()
+        print("Enterprise delivery enabled for future alerts.")
+        return
+    if args.enterprise_url or args.enterprise_ca:
+        parser.error("Enterprise options require enterprise-enable")
     if args.command == 'profile-plan':
         from .profiles import deployment_plan, save_plan
         import json
