@@ -408,7 +408,7 @@ def run_self_test(store, timeout=75, sleep=time.sleep, monotonic=time.monotonic)
 
 def main():
     parser = argparse.ArgumentParser(description='SentinelForge: local Windows detection and email alerting')
-    parser.add_argument('command', nargs='?', default='status', choices=['pilot-report','export-csv','export-jsonl','dashboard','scan','watch','demo','status','notify-pending','setup','baseline-notifications','agent','start','stop','uninstall','self-test'])
+    parser.add_argument('command', nargs='?', default='status', choices=['profile-plan','pilot-report','export-csv','export-jsonl','dashboard','scan','watch','demo','status','notify-pending','setup','baseline-notifications','agent','start','stop','uninstall','self-test'])
     parser.add_argument('--db', default=str(Path.home() / 'SentinelForgeData' / 'events.sqlite3'))
     parser.add_argument('--threshold', type=int, default=5)
     parser.add_argument('--interval', type=int, default=60, help='watch polling interval in seconds (minimum 30)')
@@ -422,7 +422,24 @@ def main():
     parser.add_argument('--from-date', type=date.fromisoformat, help='first UTC alert date (YYYY-MM-DD)')
     parser.add_argument('--to-date', type=date.fromisoformat, help='last UTC alert date (YYYY-MM-DD)')
     parser.add_argument('--local-only', action='store_true', help='collect without endpoint email in scan/watch mode')
+    parser.add_argument('--profile', choices=['personal','enterprise'])
+    parser.add_argument('--endpoint-alias')
+    parser.add_argument('--profile-output')
     args = parser.parse_args()
+    if args.command == 'profile-plan':
+        from .profiles import deployment_plan, save_plan
+        import json
+        if not args.profile:
+            parser.error('profile-plan requires --profile')
+        try:
+            plan = (save_plan(args.profile_output, args.profile, args.endpoint_alias)
+                    if args.profile_output else deployment_plan(args.profile, args.endpoint_alias))
+        except (ValueError, OSError) as error:
+            parser.error(str(error))
+        print(json.dumps(plan, indent=2))
+        return
+    if args.profile or args.endpoint_alias or args.profile_output:
+        parser.error('profile options require profile-plan')
     if args.local_only and args.command not in ('scan','watch'):
         parser.error('--local-only requires scan or watch')
     if args.command != 'pilot-report' and (args.from_date or args.to_date):

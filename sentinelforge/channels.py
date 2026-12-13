@@ -72,6 +72,17 @@ FOLLOW_UP = {
 
 
 def next_steps(rule):
+    advanced_actions = {
+        'correlation-account-failures': 'Check whether the account owner recognizes the failed sign-ins.',
+        'correlation-password-spray': 'Ask identity support to review failures across the affected accounts.',
+        'process-suspicious-parent': 'Check whether the document or email legitimately launched a shell.',
+        'process-shadow-deletion': 'Check whether an authorized backup or maintenance task requested this change.',
+        'powershell-obfuscated': 'Ask endpoint support to review the script in the local evidence.',
+        'powershell-download-execute': 'Check whether the script and its download source were authorized.',
+        'defender-exclusion-change': 'Check the exclusion against approved security settings.',
+    }
+    if rule in advanced_actions:
+        return advanced_actions[rule], 'If unexplained, contact IT or a trusted security professional. Do not assume compromise from this alert alone.'
     first = REVIEW_ACTIONS.get(rule, 'Review the alert and its source record in the local investigation export.')
     if rule in {'event-4720', 'event-4722', 'event-4726', 'event-4728', 'event-4732'}:
         follow = 'If the change was unexpected, give identity support the record reference and the access request you checked.'
