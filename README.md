@@ -134,3 +134,23 @@ and system launch daemon plist files, then records additions, edits and removals
 in ~/SentinelForgeData/events.sqlite3. Legitimate software updates can trigger
 these findings. Use the same campus publisher with a mounted share. This preview
 covers launch configuration changes only. Native Mac installation awaits validation.
+
+## AI Agent Security
+
+SentinelForge includes an experimental AI agent security module
+providing default-deny tool authorization, argument validation,
+prompt injection screening, sensitive data protection, human
+approval gates and HMAC-chained security auditing.
+
+See [AI security documentation](agentshield/README.md).
+
+To run the AI security demonstration and evaluation:
+
+    cd agentshield
+    python -m examples.demo
+    python -m evaluation.benchmark
+    python -m unittest discover -s tests -v
+
+The AI security module currently operates independently of the
+endpoint monitoring runtime. Its synthetic benchmark is not
+evidence of production-grade security.
