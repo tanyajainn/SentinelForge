@@ -2,7 +2,7 @@
 import argparse
 import hashlib
 import plistlib
-import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import time
@@ -49,11 +49,25 @@ def collect(store, roots):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["watch","install"])
+    parser.add_argument("command", choices=["watch","install","status","uninstall"])
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("Requires macOS")
-    DATA.mkdir(exist_ok=True)
+    DATA.mkdir(mode=0o700, exist_ok=True)
+    if args.command == "status":
+        if not (DATA / "events.sqlite3").exists():
+            print("No local evidence database yet.")
+            return
+        with closing(Store(str(DATA / "events.sqlite3")).db) as db:
+            for row in db.execute("SELECT channel,last_success,error FROM channel_health ORDER BY channel"):
+                print(*row, sep=" | ")
+        return
+    if args.command == "uninstall":
+        import os
+        domain = f"gui/{os.getuid()}"
+        subprocess.run(["/bin/launchctl", "bootout", domain+"/"+LABEL], check=True)
+        (ROOTS[0] / (LABEL+".plist")).unlink(missing_ok=True)
+        return
     if args.command == "install":
         import os
         dest = ROOTS[0] / (LABEL+".plist")
@@ -67,9 +81,10 @@ def main():
         subprocess.run(["/bin/launchctl","bootstrap",domain,str(dest)],check=True)
         return
     store = Store(str(DATA/"events.sqlite3"))
-    while True:
-        collect(store, ROOTS)
-        time.sleep(60)
+    with closing(store.db):
+        while True:
+            collect(store, ROOTS)
+            time.sleep(60)
 
 
 if __name__ == "__main__":

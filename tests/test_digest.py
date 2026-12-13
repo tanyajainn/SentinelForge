@@ -1,11 +1,12 @@
 import sqlite3
+from contextlib import closing
 import unittest
 from unittest.mock import Mock
 from sentinelforge.digest import tick
 
 class DigestTests(unittest.TestCase):
     def test_baseline_retry_and_privacy(self):
-        with sqlite3.connect(':memory:') as db:
+        with closing(sqlite3.connect(':memory:')) as db, db:
             db.execute('CREATE TABLE alerts(id INTEGER PRIMARY KEY,severity TEXT,rule TEXT,payload TEXT)')
             db.execute("INSERT INTO alerts VALUES(1,'high','old','secret')")
             send=Mock()
