@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from sentinelforge.enrollment import Registry
 from sentinelforge.enterprise_transport import prune, upload
@@ -14,7 +15,7 @@ class TransportTests(unittest.TestCase):
             prune(registry)
             self.assertEqual(registry.ingest(token, [event]), 1)
             self.assertEqual(prune(registry), 0)
-            with sqlite3.connect(registry.path) as db:
+            with closing(sqlite3.connect(registry.path)) as db, db:
                 db.execute('UPDATE metadata SET received_at=0')
             self.assertEqual(prune(registry), 1)
     def test_plaintext_rejected(self):
