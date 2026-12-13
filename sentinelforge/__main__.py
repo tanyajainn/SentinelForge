@@ -240,6 +240,9 @@ def deliver_configured_email(store):
             print('Email paused: Gmail credentials unavailable.', file=sys.stderr, flush=True)
             return
         deliver_channels(store, config, credentials=credentials)
+        if config.get("digest_hours") is not None and store.is_baselined():
+            from .digest import tick
+            tick(store.db, config, credentials)
     except Exception as exc:
         print(f'Email paused: {type(exc).__name__}: {exc}', file=sys.stderr, flush=True)
 
@@ -588,6 +591,9 @@ def main():
             store.db.close()
             sys.exit(2)
         deliver_channels(store, config, credentials=credentials)
+        if config.get("digest_hours") is not None and store.is_baselined():
+            from .digest import tick
+            tick(store.db, config, credentials)
         store.db.close()
         return
     if os.name != 'nt':

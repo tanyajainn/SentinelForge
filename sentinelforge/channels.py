@@ -267,6 +267,11 @@ def format_alert(alert):
 
 
 def send_email(alert, config, credentials=None):
+    subject, body = format_alert(alert)
+    return send_text_email(subject, body, config, credentials)
+
+
+def send_text_email(subject, body, config, credentials=None):
     check_config(config, credentials=credentials)
     sender, password = credentials if credentials is not None else (
         os.environ["SENTINELFORGE_GMAIL_FROM"],
@@ -282,7 +287,6 @@ def send_email(alert, config, credentials=None):
         msg["To"] = RECIPIENT
     else:
         msg["To"] = config["email_to"]
-    subject, body = format_alert(alert)
     host = os.environ.get("COMPUTERNAME") or "Windows laptop"
     msg["Subject"] = f"{subject} | {host}"
     msg.set_content(body)
