@@ -200,3 +200,17 @@ security through a shared persistent alert store.
 
 These are development results, not independent security
 certification or production-readiness guarantees.
+
+## Unified Installation
+
+Requires Python 3.11 or newer.
+
+    python -m pip install .
+    sentinelforge --help
+    sentinelforge-demo
+
+Both endpoint and AI security modules are included
+in the same Python distribution.
+
+Windows endpoint deployment still requires appropriate
+permissions and platform-specific configuration.

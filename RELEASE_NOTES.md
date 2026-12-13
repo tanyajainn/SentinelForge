@@ -21,9 +21,14 @@ endpoint scenarios and a working integrated AI demonstration.
 ## Known Limitations
 
 Native macOS validation, live enterprise deployment,
-independent adversarial evaluation and unified installation
-remain pending. AI screening is heuristic and bypassable.
+and independent adversarial evaluation remain pending. AI screening is heuristic and bypassable.
 
 ## Quick Demonstration
 
     python -m sentinelforge.unified_demo
+
+## Installation Validation
+
+Unified wheel installation, CLI entry points and the
+integrated AI demonstration passed in an isolated
+Windows Python environment.

@@ -1,4 +1,4 @@
-﻿# Python
+# Python
 __pycache__/
 *.pyc
 .venv/
@@ -77,3 +77,4 @@ SentinelForge-Windows-Release.zip.*
 FINAL-VERIFICATION.txt
 FINAL-READINESS.txt
 *-Test-Report.txt
+*.egg-info/
