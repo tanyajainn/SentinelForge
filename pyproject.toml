@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sentinelforge"
+version = "2.0.0rc2"
+description = "Unified endpoint and AI agent security platform"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[project.scripts]
+sentinelforge = "sentinelforge.__main__:main"
+sentinelforge-demo = "sentinelforge.unified_demo:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["sentinelforge", "sentinelforge.*", "agentshield.agentshield", "agentshield.agentshield.*"]
+namespaces = true
