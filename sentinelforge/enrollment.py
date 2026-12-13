@@ -65,7 +65,7 @@ class Registry:
             alias=row[0]
             count=0
             for e in events:
-                count+=db.execute('INSERT OR IGNORE INTO metadata VALUES(?,?,?,?,?)',(alias,e['event_id'],e['stamp'],e['severity'],e['rule'])).rowcount
+                count+=db.execute('INSERT OR IGNORE INTO metadata(alias,event_id,stamp,severity,rule) VALUES(?,?,?,?,?)',(alias,e['event_id'],e['stamp'],e['severity'],e['rule'])).rowcount
             db.execute('UPDATE devices SET last_seen=? WHERE alias=?',(now,alias))
             return count
 
