@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .core import RULES
 from .fleet import LABEL
-from .pilot import _table
+from .campus_dashboard import render_dashboard
 
 MAX_BATCH_BYTES = 256 * 1024
 MAX_BATCH_FILES = 50
@@ -178,6 +178,7 @@ def render(root, devices):
             alerts.extend(recent[:100])
         except (OSError, TypeError, ValueError, AttributeError, KeyError, OverflowError):
             inventory[-1] = (device, state, seen, "Alert history unreadable")
+ feature/unified-security-platform
             alerts = [row for row in alerts if row[1] != device]
     try:
         ordered = sorted(alerts, key=event_sort_key, reverse=True)[:100]
@@ -192,6 +193,7 @@ def render(root, devices):
             + _table(["Device","Publisher","Last check-in","Collection health"], inventory)
             + '<h2>Latest 100 alerts</h2>' + _table(["Event time","Device","Severity","Finding","Local ID"], ordered)
             + '</html>')
+    return render_dashboard(inventory, alerts)
 
 
 def main():
