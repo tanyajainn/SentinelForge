@@ -73,6 +73,8 @@ FOLLOW_UP = {
 
 def next_steps(rule):
     advanced_actions = {
+        'internal-account-failures': 'Ask the account owner and IT to verify the internal device and failed sign-ins.',
+        'internal-password-spray': 'Ask identity support to review the internal device and affected accounts; shared infrastructure may explain the activity.',
         'correlation-account-failures': 'Check whether the account owner recognizes the failed sign-ins.',
         'correlation-password-spray': 'Ask identity support to review failures across the affected accounts.',
         'process-suspicious-parent': 'Check whether the document or email legitimately launched a shell.',

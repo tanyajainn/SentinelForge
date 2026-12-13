@@ -8,11 +8,14 @@ from collections import defaultdict
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import re
+import ipaddress
 
 from .core import Alert, Event
 from .attribution import safe_source_ip
 
 RULE_META = {
+    'internal-account-failures': ('SF-103', 'T1110.001', 'medium'),
+    'internal-password-spray': ('SF-104', 'T1110.003', 'medium'),
     'correlation-account-failures': ('SF-101', 'T1110.001', 'high'),
     'correlation-password-spray': ('SF-102', 'T1110.003', 'high'),
     'process-suspicious-parent': ('SF-201', 'T1059.001', 'high'),
@@ -67,15 +70,27 @@ def init(db):
                'PRIMARY KEY(rule,channel,source,entity))')
 
 
+def internal_source(value):
+    try:
+        addr = ipaddress.IPv4Address(value)
+    except (ValueError, TypeError):
+        return None
+    if any(addr in ipaddress.IPv4Network(net) for net in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')):
+        return str(addr)
+    return None
+
+
 def detect(db, event: Event, threshold=5, window_minutes=10):
     """Return new alerts; call inside Store.ingest_batch's SQLite transaction.
 
     Thresholds are configurable but are not claims of attack certainty.
     Correlations are isolated per channel and record ID; history survives restart.
-    No correlation is asserted for unattributed, private, or loopback IPs.
+    RFC1918 sources receive separate advisory rules; no response eligibility.
     """
     if event.event_id == 4625 and event.channel == 'Security':
         source = safe_source_ip(event.source_ip)
+        internal = not source
+        source = source or internal_source(event.source_ip)
         account = _account(event)
         if not source or not account:
             return []
@@ -86,10 +101,10 @@ def detect(db, event: Event, threshold=5, window_minutes=10):
                    (event.channel, event.record_id, when, source, account))
         alerts = []
         cases = [
-            ('correlation-account-failures', account,
+            ('internal-account-failures' if internal else 'correlation-account-failures', account,
              "COUNT(*)", "AND account=?", (account,),
              f'Repeated authentication failures for {account} from {source}'),
-            ('correlation-password-spray', '*',
+            ('internal-password-spray' if internal else 'correlation-password-spray', '*',
              "COUNT(DISTINCT account)", "", (),
              f'Possible password spray: distinct accounts targeted from {source}'),
         ]
@@ -106,7 +121,7 @@ def detect(db, event: Event, threshold=5, window_minutes=10):
             # Only emit after threshold newly observed records since previous emission.
             if last:
                 new_count = db.execute(
-                    ('SELECT ' + ('COUNT(DISTINCT account)' if rule == 'correlation-password-spray' else 'COUNT(*)') + ' FROM sf_adv_failures WHERE channel=? AND source=? '
+                    ('SELECT ' + ('COUNT(DISTINCT account)' if rule.endswith('password-spray') else 'COUNT(*)') + ' FROM sf_adv_failures WHERE channel=? AND source=? '
                     'AND instant_us BETWEEN ? AND ? AND record_id>? '
                     + additional),
                     (event.channel, source, cutoff, when, last[0], *params)).fetchone()[0]
