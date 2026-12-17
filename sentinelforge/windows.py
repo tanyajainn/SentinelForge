@@ -84,9 +84,15 @@ if ($_.Id -in 4624,4625,4720,4728,4732,1116,1117,1118,4688,4104) {{
     if newest is not None and (type(newest) is not int or newest < 0):
         raise ValueError('Invalid newest RecordID')
     from .attribution import safe_source_ip, safe_logon_type
+    from .advanced import internal_source, ipv6_source
     for r in rows:
         if r['event_id'] in (4624, 4625):
-            r['source_ip'] = safe_source_ip(r.get('source_ip'))
+            # Public IPv4 is still the only response-eligible attribution.
+            # Preserve valid internal/IPv6 sources for advisory detection.
+            candidate = r.get('source_ip')
+            candidate = candidate.strip() if isinstance(candidate, str) and len(candidate) <= 128 else None
+            r['source_ip'] = (safe_source_ip(candidate) or internal_source(candidate)
+                              or ipv6_source(candidate))
             r['logon_type'] = safe_logon_type(r.get('logon_type'))
             if not r.get('target_username'):
                 r['target_username'] = None

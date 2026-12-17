@@ -419,7 +419,10 @@ class Store:
                 alerts.extend(new_alerts)
                 if event.event_id == 4625:
                     if event.source_ip:
-                        changed_sources.add(event.source_ip)
+                        from .attribution import safe_source_ip
+                        public_source = safe_source_ip(event.source_ip)
+                        if public_source:
+                            changed_sources.add(public_source)
                     else:
                         changed_history = True
                 cursor = event.record_id
