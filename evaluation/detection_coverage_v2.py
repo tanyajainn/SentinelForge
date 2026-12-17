@@ -141,16 +141,22 @@ def markdown():
               'Each result is a rule-specific observation; overlapping rules can emit other alerts. Collector path uses mocked PowerShell JSON followed by the real Windows parser and ingestion pipeline, not native Windows acquisition. Malicious contexts are hypothetical.','',
               '| Rule | Event ID(s) | ATT&CK (repo mapping) | Malicious-context fixture | Benign fixture | Detector-only | Mock collector → store | VM evidence |',
               '|---|---|---|---|---|---|---|---|']
+    misses = []
     for row in cases():
+        detector_result = evaluate(row)
+        collector_result = evaluate(row, True)
+        if not collector_result[0]:
+            misses.append(row.rule)
         attack=RULE_META.get(row.rule,(None,LEGACY_ATTACK.get(row.rule),None))[1] or '—'
         header.append('| '+' | '.join([row.rule,row.event_ids,attack,row.positive_label,row.benign_label,
-                      verdict(evaluate(row),row.advisory),verdict(evaluate(row,True),row.advisory),'Pending'])+' |')
+                      verdict(detector_result,row.advisory),verdict(collector_result,row.advisory),'Pending'])+' |')
     header += ['', '## Operational health and contextual events (not included in attack-rule totals)',
                '- 4624 by itself is intentionally quiet; tested as part of logon-success correlation.',
                '- monitor-outage, monitor-recovery and monitor-log-discontinuity are operational signals; see existing collection recovery and log discontinuity tests.',
                '- macOS preview, AI gateway, and synthetic self-test alerts are outside this Windows detection study.',
                '', '## Evidence gap backlog',
-               '- Preserve valid private IPv4 and IPv6 source data through the collector for advisory correlation without widening firewall-response eligibility.',
+               ('- Collector fixture misses: ' + ', '.join(misses) if misses else
+                '- All 34 positive fixtures triggered through the mocked collector; native VM evidence remains pending.'),
                '- Evaluate high-noise advisory categories against labelled normal use before attempting suppression.',
                '- Acquire independently labelled, de-identified Windows VM event traces in an authorized lab, keeping raw artifacts private.',
                '- Report results by rule and scenario; do not infer population accuracy, real-world false-positive rates, or ATT&CK coverage from these paired development fixtures.',
