@@ -37,7 +37,9 @@ Both demos use synthetic data; neither proves native Windows collection or real-
 
 Local release-candidate validation:
 
-- Windows: 246 tests executed, 245 passed, one skipped, zero failures.
+- Windows: 256 tests executed, 255 passed, one skipped, zero failures.
+- Synthetic Windows detection evaluation: 34 rules covered. Positive fixture detection through the mocked collector improved from 30/34 to 34/34. Real-world detection rates remain unmeasured.
+- [Baseline evaluation](evaluation/detection_coverage_v2.md) | [Post-fix evaluation](evaluation/detection_coverage_v2_after.md).
 - Unified demo passed from the checkout and from an installed package.
 - The 16-case synthetic AI screening benchmark classified 15/16 correctly (93.75% accuracy; one false positive). This is a development benchmark, not an independent evaluation.
 
