@@ -51,21 +51,13 @@ $events = @(Get-WinEvent -LogName '{channel}' -FilterXPath '{xpath}' -Oldest -Ma
 }}
 $records = @($events | ForEach-Object {{
 $fields = @{{}}
- feature/unified-security-platform
-if ($_.Id -in 4625,1116,1117,1118,4688,4104) {{
-=======
-if ($_.Id -in 4624,4625,4720,4728,4732,1116,1117,1118) {{
- main
+if ($_.Id -in 4624,4625,4720,4728,4732,1116,1117,1118,4688,4104) {{
     foreach ($node in ([xml]$_.ToXml()).Event.EventData.Data) {{
         $fields[$node.GetAttribute('Name')] = $node.InnerText
     }}
 }}
- feature/unified-security-platform
-[pscustomobject]@{{target_domain=$fields['TargetDomainName'];process_name=$fields['NewProcessName'];parent_process=$fields['ParentProcessName'];command_line=$fields['CommandLine'];script_block=$fields['ScriptBlockText'];source_ip=$fields['IpAddress'];target_username=$fields['TargetUserName'];logon_type=$fields['LogonType'];detection_id=$fields['Detection ID'];action_name=$fields['Action Name'];channel=$_.LogName;record_id=[long]$_.RecordId;event_id=[int]$_.Id;timestamp=$_.TimeCreated.ToUniversalTime().ToString('o');provider=$_.ProviderName;message=($_.Message | Out-String).Trim()}} }})
+[pscustomobject]@{{workstation_name=$fields['WorkstationName'];target_sid=$fields['TargetSid'];member_sid=$fields['MemberSid'];target_domain=$fields['TargetDomainName'];process_name=$fields['NewProcessName'];parent_process=$fields['ParentProcessName'];command_line=$fields['CommandLine'];script_block=$fields['ScriptBlockText'];source_ip=$fields['IpAddress'];target_username=$fields['TargetUserName'];logon_type=$fields['LogonType'];detection_id=$fields['Detection ID'];action_name=$fields['Action Name'];channel=$_.LogName;record_id=[long]$_.RecordId;event_id=[int]$_.Id;timestamp=$_.TimeCreated.ToUniversalTime().ToString('o');provider=$_.ProviderName;message=($_.Message | Out-String).Trim()}} }})
 [pscustomobject]@{{oldest=$oldestId;newest=$newestId;events=$records}} | ConvertTo-Json -Depth 5 -Compress
-=======
-[pscustomobject]@{{workstation_name=$fields['WorkstationName'];source_ip=$fields['IpAddress'];target_username=$fields['TargetUserName'];logon_type=$fields['LogonType'];detection_id=$fields['Detection ID'];action_name=$fields['Action Name'];target_domain=$fields['TargetDomainName'];target_sid=$fields['TargetSid'];member_sid=$fields['MemberSid'];channel=$_.LogName;record_id=[long]$_.RecordId;event_id=[int]$_.Id;timestamp=$_.TimeCreated.ToUniversalTime().ToString('o');provider=$_.ProviderName;message=($_.Message | Out-String).Trim()}} }}) | ConvertTo-Json -Depth 4 -Compress
-main
 '''
     child_env = {key: value for key, value in os.environ.items()
                  if key.upper() not in ('SENTINELFORGE_GMAIL_APP_PASSWORD', 'SENTINELFORGE_GMAIL_FROM')}
@@ -96,16 +88,9 @@ main
         if r['event_id'] in (4624, 4625):
             r['source_ip'] = safe_source_ip(r.get('source_ip'))
             r['logon_type'] = safe_logon_type(r.get('logon_type'))
- feature/unified-security-platform
-            r['target_username'] = (
-                str(r['target_username'])[:128]
-                if r.get('target_username') else None
-            )
-    return EventBatch((Event(**r) for r in rows), oldest=oldest, newest=newest)
-=======
+            if not r.get('target_username'):
+                r['target_username'] = None
         for key in ('workstation_name', 'target_username', 'target_domain', 'target_sid', 'member_sid'):
             if r.get(key):
                 r[key] = str(r[key])[:128]
-    return [Event(**r) for r in rows]
-main
-
+    return EventBatch((Event(**r) for r in rows), oldest=oldest, newest=newest)

@@ -178,22 +178,10 @@ def render(root, devices):
             alerts.extend(recent[:100])
         except (OSError, TypeError, ValueError, AttributeError, KeyError, OverflowError):
             inventory[-1] = (device, state, seen, "Alert history unreadable")
- feature/unified-security-platform
             alerts = [row for row in alerts if row[1] != device]
-    try:
-        ordered = sorted(alerts, key=event_sort_key, reverse=True)[:100]
-    except (ValueError, TypeError, OverflowError):
-        ordered = []  # Never let malformed timestamps crash the full dashboard.
-    return ('<!doctype html><html lang="en"><meta charset=utf-8>'
-            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">'
-            '<meta http-equiv=refresh content=15>'
-            '<title>SentinelForge campus</title><style>body{font:16px system-ui;margin:3%}table{border-collapse:collapse}'
-            'td,th{padding:7px;text-align:left;border-bottom:1px solid #ccc}</style><h1>Campus monitoring</h1>'
-            + '<p>Generated '+datetime.now(timezone.utc).isoformat(timespec="seconds")+'</p>'
-            + _table(["Device","Publisher","Last check-in","Collection health"], inventory)
-            + '<h2>Latest 100 alerts</h2>' + _table(["Event time","Device","Severity","Finding","Local ID"], ordered)
-            + '</html>')
-    return render_dashboard(inventory, alerts)
+    ordered = sorted(alerts, key=event_sort_key, reverse=True)[:100]
+    normalized = [(event_sort_key(row).isoformat(), *row[1:]) for row in ordered]
+    return render_dashboard(inventory, normalized)
 
 
 def main():
