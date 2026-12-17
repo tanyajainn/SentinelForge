@@ -31,6 +31,7 @@ RULES = {
     4624: ('info', 'Successful Windows logon'),
 }
 
+@dataclass
 class Event:
     channel: str
     record_id: int
@@ -44,7 +45,7 @@ class Event:
     target_username: str | None = None
     logon_type: int | None = None
     target_domain: str | None = None
-feature/unified-security-platform
+
     process_name: str | None = None
     parent_process: str | None = None
     command_line: str | None = None
@@ -88,15 +89,15 @@ class Store:
         self.db.execute('CREATE TABLE IF NOT EXISTS emailed_config_changes (fingerprint TEXT PRIMARY KEY, queued_at REAL NOT NULL)')
         self.db.execute('CREATE TABLE IF NOT EXISTS detector_state (channel TEXT PRIMARY KEY, failures TEXT NOT NULL, last_burst TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS source_failure_state (channel TEXT NOT NULL, source_ip TEXT NOT NULL, failures TEXT NOT NULL, last_burst TEXT, PRIMARY KEY(channel,source_ip))')
- feature/unified-security-platform
+
         from .advanced import init
         init(self.db)
-=======
+
         self.db.execute('CREATE TABLE IF NOT EXISTS correlation_evidence (channel TEXT NOT NULL,record_id INTEGER NOT NULL,event_id INTEGER NOT NULL, instant_us INTEGER NOT NULL,source_ip TEXT,account_key TEXT,sid TEXT, PRIMARY KEY(channel,record_id))')
         self.db.execute('CREATE INDEX IF NOT EXISTS idx_correlation_ip ON correlation_evidence(channel,event_id,source_ip,account_key,instant_us)')
         self.db.execute('CREATE INDEX IF NOT EXISTS idx_correlation_account_sid ON correlation_evidence(channel,event_id,sid,instant_us)')
         self.db.execute('CREATE TABLE IF NOT EXISTS correlation_emissions (channel TEXT NOT NULL,rule TEXT NOT NULL,entity TEXT NOT NULL, last_record_id INTEGER NOT NULL,PRIMARY KEY(channel,rule,entity))')
- main
+
         self.db.commit()
 
     def is_baselined(self):
@@ -302,6 +303,8 @@ class Store:
                 self.db.execute('DELETE FROM source_failure_state WHERE channel=?', (channel,))
                 self.db.execute('DELETE FROM sf_adv_failures WHERE channel=?', (channel,))
                 self.db.execute('DELETE FROM sf_adv_emission WHERE channel=?', (channel,))
+                self.db.execute('DELETE FROM correlation_evidence WHERE channel=?', (channel,))
+                self.db.execute('DELETE FROM correlation_emissions WHERE channel=?', (channel,))
             self.db.commit()
             return kind if not reset else 'reset'
         except BaseException:
@@ -363,7 +366,7 @@ class Store:
                 if event.channel != channel:
                     raise ValueError(f'Unexpected event channel: {event.channel}')
                 new_alerts = detector.process(event)
-feature/unified-security-platform
+
                 from .advanced import detect
                 advanced_alerts = detect(self.db, event, detector.threshold, detector.window.total_seconds()/60)
                 # Keep the legacy alert identity and avoid duplicate notifications.
@@ -375,7 +378,7 @@ feature/unified-security-platform
                             **{k: finding.evidence[0][k] for k in ('rule_id','attack_id','matched_count','window_minutes')}})
                     else:
                         new_alerts.append(finding)
-=======
+
                 new_alerts.extend(self._correlate_event(event, detector))
 
                 for alert in new_alerts:

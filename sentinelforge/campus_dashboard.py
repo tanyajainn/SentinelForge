@@ -68,7 +68,7 @@ footer{font-size:12px;color:#8497b5;margin-top:22px;max-width:900px}
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta http-equiv="refresh" content="15">'
-            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">'
             '<title>SentinelForge | Campus Security</title><style>' + style + '</style></head>'
             '<body><main class="shell"><header><div><div class="eyebrow">SentinelForge / Campus pilot</div>'
             '<h1>Security overview</h1><p>Endpoint monitoring and alert visibility</p></div>'

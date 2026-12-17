@@ -452,7 +452,6 @@ def main():
         parser.error("Enterprise options require enterprise-enable")
     if args.command == 'profile-plan':
         from .profiles import deployment_plan, save_plan
-        import json
         if not args.profile:
             parser.error('profile-plan requires --profile')
         try:
@@ -551,7 +550,7 @@ def main():
             config = None
             print(f'Notification configuration error: {exc}', file=sys.stderr)
         print('Notification mode:', config.get('mode', 'unknown') if config else 'unavailable')
-        print('Gmail credentials available:', load_gmail_credentials(config) if config else False)
+        print('Gmail credentials available:', bool(load_gmail_credentials(config)) if config else False)
         if os.name == 'nt':
             try:
                 task_state = _powershell("(Get-ScheduledTask -TaskName 'SentinelForge Security Monitor' -ErrorAction Stop).State")

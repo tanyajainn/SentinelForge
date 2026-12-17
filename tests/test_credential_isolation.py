@@ -58,5 +58,24 @@ class CredentialIsolationTests(unittest.TestCase):
             self.assertEqual(deliver.call_args.kwargs['credentials'],
                              ('sender@gmail.com', 'fixture-secret'))
 
+    def test_status_never_prints_gmail_credentials(self):
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+        from sentinelforge.__main__ import main
+
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / 'test.db')
+            output = io.StringIO()
+
+            with patch.object(sys, 'argv', ['sentinelforge', 'status', '--db', db]), patch('sentinelforge.__main__.load_config', return_value={'mode': 'email'}), patch('sentinelforge.__main__.load_gmail_credentials', return_value=('fixture@example.invalid', 'fixture-secret')), patch('sentinelforge.__main__._powershell', return_value='Running'), contextlib.redirect_stdout(output):
+                main()
+
+            self.assertIn('Gmail credentials available: True', output.getvalue())
+            self.assertNotIn('fixture-secret', output.getvalue())
+            self.assertNotIn('fixture@example.invalid', output.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()
