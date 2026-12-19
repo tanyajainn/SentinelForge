@@ -4,7 +4,7 @@ Set-Location $PSScriptRoot
 python -m unittest discover -s tests -v
 if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed. Nothing packaged.' }
 
-python -m pip install pyinstaller keyring
+python -m pip install --require-hashes -r requirements-windows.lock
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
 
 python -m PyInstaller --noconfirm --clean --onefile --console --name SentinelForge --paths . --add-data "sentinelforge/rules.json;sentinelforge" --exclude-module sentinelforge.macos --collect-submodules sentinelforge --collect-submodules keyring --hidden-import dashboard --hidden-import keyring.backends.Windows .\sentinelforge_entry.py
