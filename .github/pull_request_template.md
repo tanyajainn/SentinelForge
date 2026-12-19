@@ -1,0 +1,1 @@
+Describe the change, migration impact, test output, unverified platforms and rollback. Detection changes require an ATT&CK rationale, positive and negative fixtures and false-positive notes. Keep event data private.
