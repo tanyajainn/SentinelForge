@@ -7,10 +7,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed. Nothing packaged.' }
 python -m pip install pyinstaller keyring
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
 
-python -m PyInstaller --noconfirm --clean --onefile --console --name SentinelForge --paths . --collect-submodules sentinelforge --collect-submodules keyring --hidden-import dashboard --hidden-import keyring.backends.Windows .\sentinelforge_entry.py
+python -m PyInstaller --noconfirm --clean --onefile --console --name SentinelForge --paths . --add-data "sentinelforge/rules.json;sentinelforge" --exclude-module sentinelforge.macos --collect-submodules sentinelforge --collect-submodules keyring --hidden-import dashboard --hidden-import keyring.backends.Windows .\sentinelforge_entry.py
 if ($LASTEXITCODE -ne 0) { throw 'CLI build failed.' }
 
-python -m PyInstaller --noconfirm --clean --onefile --noconsole --name SentinelForgeAgent --paths . --collect-submodules sentinelforge --collect-submodules keyring --hidden-import dashboard --hidden-import keyring.backends.Windows .\sentinelforge_agent_entry.py
+python -m PyInstaller --noconfirm --clean --onefile --noconsole --name SentinelForgeAgent --paths . --add-data "sentinelforge/rules.json;sentinelforge" --exclude-module sentinelforge.macos --collect-submodules sentinelforge --collect-submodules keyring --hidden-import dashboard --hidden-import keyring.backends.Windows .\sentinelforge_agent_entry.py
 if ($LASTEXITCODE -ne 0) { throw 'Agent build failed.' }
 
 & .\dist\SentinelForge.exe --help
