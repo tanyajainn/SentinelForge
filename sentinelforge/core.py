@@ -53,6 +53,13 @@ class Event:
     target_sid: str | None = None
     member_sid: str | None = None
     workstation_name: str | None = None
+    status: str | None = None
+    sub_status: str | None = None
+    subject_sid: str | None = None
+    object_name: str | None = None
+    remote_address: str | None = None
+    payload: str | None = None
+
 
 @dataclass
 class Alert:
@@ -92,6 +99,8 @@ class Store:
 
         from .advanced import init
         init(self.db)
+        from .policy import migrate
+        migrate(self.db)
 
         self.db.execute('CREATE TABLE IF NOT EXISTS correlation_evidence (channel TEXT NOT NULL,record_id INTEGER NOT NULL,event_id INTEGER NOT NULL, instant_us INTEGER NOT NULL,source_ip TEXT,account_key TEXT,sid TEXT, PRIMARY KEY(channel,record_id))')
         self.db.execute('CREATE INDEX IF NOT EXISTS idx_correlation_ip ON correlation_evidence(channel,event_id,source_ip,account_key,instant_us)')
@@ -297,6 +306,7 @@ class Store:
                       'note': 'Previously deleted or overwritten events cannot be recovered locally.'}]
                 ))
             if reset:
+                self.db.execute("DELETE FROM sf_context WHERE channel=?", (channel,))
                 # All cursor/history changes commit with the incident marker.
                 self.db.execute('UPDATE cursor SET record_id=0 WHERE channel=?', (channel,))
                 self.db.execute('DELETE FROM detector_state WHERE channel=?', (channel,))
@@ -380,6 +390,13 @@ class Store:
                         new_alerts.append(finding)
 
                 new_alerts.extend(self._correlate_event(event, detector))
+                from .policy import detect as structured
+                for detail in structured(self.db,event,detector.policy,int(detector.window.total_seconds())):
+                    if legacy and detail.rule == 'context-burst':
+                        legacy.evidence[0].setdefault('correlations', []).append(
+                            dict(rule=detail.rule, title=detail.title, **detail.evidence[0]))
+                    else:
+                        new_alerts.append(detail)
 
                 for alert in new_alerts:
                     key = (event.detection_id or '').strip().lower()
@@ -583,7 +600,9 @@ class Store:
         return alerts, pending
 
 class Detector:
-    def __init__(self, threshold: int = 5, window_minutes: int = 10):
+    def __init__(self, threshold: int = 5, window_minutes: int = 10, *, policy_path=None):
+        from .policy import load
+        self.policy = load(policy_path) if policy_path else load()
         self.threshold = threshold
         self.window = timedelta(minutes=window_minutes)
         self.failures = defaultdict(deque)

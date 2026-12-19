@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "context-burst",
+      "title": "Repeated failures with matching logon context",
+      "severity": "medium",
+      "attack": "T1110.001",
+      "logic": "burst",
+      "threshold": 5,
+      "allow": [],
+      "suppress": 300
+    },
+    {
+      "id": "context-rdp",
+      "title": "Remote interactive logon",
+      "severity": "medium",
+      "attack": "T1021.001",
+      "logic": "rdp",
+      "threshold": 1,
+      "allow": [],
+      "suppress": 300
+    },
+    {
+      "id": "context-special",
+      "title": "Special privileges assigned to a logon",
+      "severity": "medium",
+      "attack": "T1078",
+      "logic": "special",
+      "threshold": 1,
+      "allow": [],
+      "suppress": 300
+    },
+    {
+      "id": "context-session",
+      "title": "Remote desktop session started or resumed",
+      "severity": "medium",
+      "attack": "T1021.001",
+      "logic": "session",
+      "threshold": 1,
+      "allow": [],
+      "suppress": 300
+    },
+    {
+      "id": "context-runkey",
+      "title": "Startup registry value changed",
+      "severity": "medium",
+      "attack": "T1547.001",
+      "logic": "runkey",
+      "threshold": 1,
+      "allow": [],
+      "suppress": 300
+    },
+    {
+      "id": "context-wmi",
+      "title": "Permanent WMI subscription event",
+      "severity": "medium",
+      "attack": "T1546.003",
+      "logic": "wmi",
+      "threshold": 1,
+      "allow": [],
+      "suppress": 300
+    },
+    {
+      "id": "context-encoded",
+      "title": "PowerShell module logged decoding activity",
+      "severity": "medium",
+      "attack": "T1059.001",
+      "logic": "encoded",
+      "threshold": 1,
+      "allow": [],
+      "suppress": 300
+    },
+    {
+      "id": "context-binary",
+      "title": "Windows utility invoked with URL argument",
+      "severity": "medium",
+      "attack": "T1218",
+      "logic": "binary",
+      "threshold": 1,
+      "allow": [],
+      "suppress": 300
+    }
+  ]
+}

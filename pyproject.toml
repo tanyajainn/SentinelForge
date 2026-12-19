@@ -17,3 +17,6 @@ sentinelforge-demo = "sentinelforge.unified_demo:main"
 where = ["."]
 include = ["sentinelforge", "sentinelforge.*", "agentshield.agentshield", "agentshield.agentshield.*"]
 namespaces = true
+
+[tool.setuptools.package-data]
+sentinelforge = ["rules.json"]

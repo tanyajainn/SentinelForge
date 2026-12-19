@@ -416,7 +416,7 @@ def run_self_test(store, timeout=75, sleep=time.sleep, monotonic=time.monotonic)
 
 def main():
     parser = argparse.ArgumentParser(description='SentinelForge: local Windows detection and email alerting')
-    parser.add_argument('command', nargs='?', default='status', choices=['enterprise-enable','profile-plan','pilot-report','export-csv','export-jsonl','dashboard','scan','watch','demo','status','notify-pending','setup','baseline-notifications','agent','start','stop','uninstall','self-test'])
+    parser.add_argument('command', nargs='?', default='status', choices=['doctor','config','enterprise-enable','profile-plan','pilot-report','export-csv','export-jsonl','dashboard','scan','watch','demo','status','notify-pending','setup','baseline-notifications','agent','start','stop','uninstall','self-test'])
     parser.add_argument('--db', default=str(Path.home() / 'SentinelForgeData' / 'events.sqlite3'))
     parser.add_argument('--threshold', type=int, default=5)
     parser.add_argument('--interval', type=int, default=60, help='watch polling interval in seconds (minimum 30)')
@@ -435,7 +435,29 @@ def main():
     parser.add_argument('--profile-output')
     parser.add_argument("--enterprise-url")
     parser.add_argument("--enterprise-ca")
+    parser.add_argument("operation", nargs="?", choices=["validate"])
+    parser.add_argument("--rules", help="Version 1 JSON policy for scan, watch or validation")
     args = parser.parse_args()
+    if args.command == "config" and args.operation != "validate":
+        parser.error("expected config validate")
+    if args.operation and args.command != "config":
+        parser.error("unexpected operation")
+    if args.rules and args.command not in ("config","watch","scan"):
+        parser.error("--rules requires config validate, scan or watch")
+    if args.command in ("config","doctor"):
+        from .health import check, validate
+        try:
+            validate(load_config(), args.rules)
+        except (OSError, ValueError, TypeError):
+            parser.exit(2,"Invalid configuration or policy. Check local settings.\n")
+        if args.command=="doctor":
+            report=check(config_path().parent)
+            print(json.dumps(report,indent=2))
+            if not report["healthy"]:
+                parser.exit(1)
+        else:
+            print("Policy and optional email settings validated")
+        return
     if args.command == "enterprise-enable":
         if os.name != "nt" or not args.endpoint_alias or not args.enterprise_url:
             parser.error("enterprise-enable requires Windows, --endpoint-alias and --enterprise-url")
@@ -523,7 +545,7 @@ def main():
         task_action(args.command)
         return
     if args.command == 'demo':
-        detector = Detector(threshold=args.threshold)
+        detector = Detector(threshold=args.threshold, policy_path=args.rules)
         for i in range(args.threshold):
             ev = Event('Security', 100+i, 4625, '2026-10-24T12:00:00+00:00', 'Microsoft-Windows-Security-Auditing', 'Synthetic failed logon for demonstration')
             for alert in detector.process(ev):
@@ -599,7 +621,7 @@ def main():
         sys.exit('Live scanning requires Windows. Use demo on other systems.')
     if args.interval < 30 or args.max_events < 1:
         parser.error('--interval must be >=30 and --max-events >=1')
-    detector = Detector(threshold=args.threshold)
+    detector = Detector(threshold=args.threshold, policy_path=args.rules)
     try:
         while True:
             count, failed = scan(store, detector, args.max_events, args.quiet)

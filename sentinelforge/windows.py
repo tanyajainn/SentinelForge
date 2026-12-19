@@ -15,13 +15,17 @@ class EventBatch(list):
 
 
 CHANNELS = {
-    'Security': [4625, 4624, 4720, 4728, 4732, 4697, 1102, 4719, 4698, 4722, 4726, 4740, 4688],
+    'Security': [4625, 4624, 4720, 4728, 4732, 4697, 1102, 4719, 4698, 4722, 4726, 4740, 4688, 4657, 4672],
     'System': [7045],
-    'Microsoft-Windows-PowerShell/Operational': [4104],
+    'Microsoft-Windows-PowerShell/Operational': [4104, 4103],
+    'Microsoft-Windows-WMI-Activity/Operational': [5857,5858,5859,5860,5861],
+    'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational': [21,25],
     'Microsoft-Windows-Windows Defender/Operational': [1116, 1117, 1118, 5001, 5007, 5013],
 }
 
 def fetch(channel: str, after_id: int, max_events: int = 500) -> list[Event]:
+    if type(max_events) is not int or not 1 <= max_events <= 10000 or type(after_id) is not int or after_id < 0:
+        raise ValueError('Invalid event bounds')
     if channel not in CHANNELS:
         raise ValueError('Unsupported event channel')
     # Filtering by RecordId must happen *inside* the event-log query.
@@ -51,12 +55,13 @@ $events = @(Get-WinEvent -LogName '{channel}' -FilterXPath '{xpath}' -Oldest -Ma
 }}
 $records = @($events | ForEach-Object {{
 $fields = @{{}}
-if ($_.Id -in 4624,4625,4720,4728,4732,1116,1117,1118,4688,4104) {{
+if ($_.Id -in 4624,4625,4720,4728,4732,1116,1117,1118,4688,4104,4103,4657,4672,21,25) {{
     foreach ($node in ([xml]$_.ToXml()).Event.EventData.Data) {{
         $fields[$node.GetAttribute('Name')] = $node.InnerText
     }}
 }}
-[pscustomobject]@{{workstation_name=$fields['WorkstationName'];target_sid=$fields['TargetSid'];member_sid=$fields['MemberSid'];target_domain=$fields['TargetDomainName'];process_name=$fields['NewProcessName'];parent_process=$fields['ParentProcessName'];command_line=$fields['CommandLine'];script_block=$fields['ScriptBlockText'];source_ip=$fields['IpAddress'];target_username=$fields['TargetUserName'];logon_type=$fields['LogonType'];detection_id=$fields['Detection ID'];action_name=$fields['Action Name'];channel=$_.LogName;record_id=[long]$_.RecordId;event_id=[int]$_.Id;timestamp=$_.TimeCreated.ToUniversalTime().ToString('o');provider=$_.ProviderName;message=($_.Message | Out-String).Trim()}} }})
+if ($_.Id -in 21,25) {{ $fields['Address'] = ([xml]$_.ToXml()).Event.UserData.EventXML.Address }}
+[pscustomobject]@{{status=$fields['Status'];sub_status=$fields['SubStatus'];subject_sid=$fields['SubjectUserSid'];object_name=$fields['ObjectName'];remote_address=$fields['Address'];payload=$fields['Payload'];workstation_name=$fields['WorkstationName'];target_sid=$fields['TargetSid'];member_sid=$fields['MemberSid'];target_domain=$fields['TargetDomainName'];process_name=$fields['NewProcessName'];parent_process=$fields['ParentProcessName'];command_line=$fields['CommandLine'];script_block=$fields['ScriptBlockText'];source_ip=$fields['IpAddress'];target_username=$fields['TargetUserName'];logon_type=$fields['LogonType'];detection_id=$fields['Detection ID'];action_name=$fields['Action Name'];channel=$_.LogName;record_id=[long]$_.RecordId;event_id=[int]$_.Id;timestamp=$_.TimeCreated.ToUniversalTime().ToString('o');provider=$_.ProviderName;message=($_.Message | Out-String).Trim()}} }})
 [pscustomobject]@{{oldest=$oldestId;newest=$newestId;events=$records}} | ConvertTo-Json -Depth 5 -Compress
 '''
     child_env = {key: value for key, value in os.environ.items()
@@ -85,7 +90,14 @@ if ($_.Id -in 4624,4625,4720,4728,4732,1116,1117,1118,4688,4104) {{
         raise ValueError('Invalid newest RecordID')
     from .attribution import safe_source_ip, safe_logon_type
     from .advanced import internal_source, ipv6_source
+    if len(rows)>max_events:
+        raise ValueError('Unexpected batch size')
     for r in rows:
+        if not isinstance(r,dict) or r.get('channel')!=channel or type(r.get('record_id')) is not int or type(r.get('event_id')) is not int:
+            raise ValueError('Invalid event metadata')
+        for key,value in r.items():
+            if isinstance(value,str):
+                r[key]=value[:32768 if key in ('message','script_block','payload','command_line') else 512]
         if r['event_id'] in (4624, 4625):
             # Public IPv4 is still the only response-eligible attribution.
             # Preserve valid internal/IPv6 sources for advisory detection.
