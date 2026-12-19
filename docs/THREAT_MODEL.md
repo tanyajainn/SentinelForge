@@ -38,3 +38,16 @@ Supported Windows Event Log APIs, PowerShell, permissions to read selected chann
 ## Out of scope
 
 Active defense, malware removal, reverse shell detection, process injection detection, enterprise SIEM integration, centralized telemetry, signed installers, hardened update channel, and end-user remote management.
+
+## Candidate STRIDE review
+
+|Threat|Control|Remaining exposure|
+|---|---|---|
+|Spoofing|Validate source types and use host-controlled credentials|A remote source can generate misleading events. Never infer identity solely from an IP.|
+|Tampering|Transactional cursors, config validation, protected installation path|A standard user can alter their own profile. An administrator can replace binaries or roll back local state. Store checkpoints off host.|
+|Repudiation|Stable record references and audit records|Local history can disappear during rotation or reset.|
+|Information disclosure|Minimized outbound event summaries and SMTP exception class logging|Raw local evidence, exports and backups require ACLs. Email discloses metadata to the provider.|
+|Denial of service|Batch bounds, retry delays, rotating logs, health probes|Expensive queries, a full disk and event floods can still cause backlog. A stopped monitor cannot report its own silence.|
+|Elevation of privilege|Run under a limited user, protect executable paths|Verify task ACLs, build provenance and effective group rights. Do not elevate the agent.|
+
+RecordID gaps among filtered events alone do not establish loss. Check unfiltered bounds. Use an independent observer for missed heartbeats. Snapshot VACUUM affects only the copy. Live row retention and independent tamper detection remain open.

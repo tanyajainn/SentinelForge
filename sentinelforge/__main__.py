@@ -201,27 +201,47 @@ def agent():
         raise SystemExit('The agent requires Windows.')
     data = config_path().parent
     data.mkdir(parents=True, exist_ok=True)
-    with (data / 'monitor.log').open('a', encoding='utf-8', buffering=1) as logfile:
-        with contextlib.redirect_stdout(logfile), contextlib.redirect_stderr(logfile):
-            print('SentinelForge background agent started', flush=True)
-            detector = Detector(threshold=5)
-            store = Store(str(data / 'events.sqlite3'))
-            try:
-                while True:
+    from .maintenance import rotate, snapshot
+    from .health import check
+    from threading import Event as Stop
+    import signal
+    stop = Stop()
+    def shutdown(*_):
+        stop.set()
+    signal.signal(signal.SIGINT, shutdown)
+    signal.signal(signal.SIGTERM, shutdown)
+    detector = Detector(threshold=5)
+    store = Store(str(data / 'events.sqlite3'))
+    next_backup = next_check = failures = 0
+    try:
+        while not stop.is_set():
+            log = data / 'monitor.log'
+            rotate(log)
+            with log.open('a', encoding='utf-8', buffering=1) as output:
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                     try:
                         count, failed = scan(store, detector, 500, quiet=True)
                         print(f'Scan complete: {count} alerts, {len(failed)} failed channels', flush=True)
                         deliver_configured_email(store)
+                        if time.monotonic() >= next_check:
+                            next_check = time.monotonic()+900
+                            health = check(data)
+                            store.record_channel_check('agent-preflight', None if health['healthy'] else 'Monitoring degraded')
+                        if os.getenv('SF_DAILY_BACKUP') == '1' and time.monotonic()>=next_backup:
+                            next_backup = time.monotonic()+86400
+                            snapshot(store.db,data/'snapshots')
                         try:
                             from .endpoint_upload import tick
                             tick(store.db, data / "enterprise.json")
                         except Exception as exc:
                             print(f"Enterprise upload paused: {type(exc).__name__}", flush=True)
-                    except Exception:
-                        traceback.print_exc()
-                    time.sleep(10)
-            finally:
-                store.db.close()
+                        failures = 0
+                    except Exception as exc:
+                        print('Agent cycle failed:', type(exc).__name__, flush=True)
+                        failures = min(5,failures+1)
+            stop.wait(10 * 2**failures)
+    finally:
+        store.db.close()
 
 
 def deliver_configured_email(store):
@@ -244,7 +264,7 @@ def deliver_configured_email(store):
             from .digest import tick
             tick(store.db, config, credentials)
     except Exception as exc:
-        print(f'Email paused: {type(exc).__name__}: {exc}', file=sys.stderr, flush=True)
+        print(f'Email paused: {type(exc).__name__}', file=sys.stderr, flush=True)
 
 
 def task_action(command):
@@ -329,7 +349,7 @@ def deliver_channels(store, config, max_deliveries=25, credentials=None):
                         and 500 <= exc.smtp_code < 600):
                     permanent = True
                 # Do not persist raw SMTP error bodies, which may contain PII.
-                error = type(exc).__name__ if permanent else (str(exc)[:400] or type(exc).__name__)
+                error = type(exc).__name__
                 if permanent:
                     if not store.finish_notification(
                             alert_id, channel, claim_token, error, permanent=True):
@@ -343,9 +363,9 @@ def deliver_channels(store, config, max_deliveries=25, credentials=None):
 
                 # Gmail's temporary SMTP authentication lockout:
                 # do not attempt login again for at least an hour.
-                if ("454" in error or
-                    "too many login attempts" in error.lower() or
-                    "authentication" in error.lower()):
+                if ("454" in str(exc) or
+                    "too many login attempts" in str(exc).lower() or
+                    "authentication" in str(exc).lower()):
                     delay = max(delay, 3600)
 
                 deadline = time.time() + delay
