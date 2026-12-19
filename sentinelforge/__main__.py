@@ -64,9 +64,10 @@ def scan(store, detector, max_events, quiet=False):
                         raise RuntimeError('Cursor changed during log-bound check; retry scan')
             alerts = store.ingest_batch(channel, events, detector)
         except Exception as exc:
-            store.record_channel_check(channel, str(exc)[:400] or type(exc).__name__)
+            reason = 'access denied' if str(exc).lower() == 'access denied' else type(exc).__name__
+            store.record_channel_check(channel, reason)
             failed.append(channel)
-            print(f'ERROR {channel}: {exc}', file=sys.stderr, flush=True)
+            print(f'ERROR {channel}: {type(exc).__name__}', file=sys.stderr, flush=True)
             continue
         store.record_channel_check(channel)
         if len(events) == max_events:

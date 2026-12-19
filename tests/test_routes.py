@@ -39,3 +39,11 @@ class Routes(unittest.TestCase):
         server.docmd.return_value=(535,b'')
         with self.assertRaises(OSError):
             routes.smtp({'rule.id':'test'},env)
+
+    @patch('sentinelforge.channels.send_text_email')
+    def test_minimal_message(self,send):
+        from sentinelforge.channels import send_email
+        send_email(Alert('internal-account-failures','high','confidential','time',[{'target_username':'confidential','record_id':88}]),{})
+        subject,body=send.call_args.args[:2]
+        self.assertNotIn('confidential',subject+body)
+        self.assertIn('88',body)

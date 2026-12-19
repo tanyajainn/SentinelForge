@@ -272,6 +272,19 @@ def format_alert(alert):
 
 def send_email(alert, config, credentials=None):
     subject, body = format_alert(alert)
+    if alert.rule == 'event-4625-source' and config.get('include_identity') is not True:
+        body = '\n'.join(line for line in body.splitlines()
+                         if not line.startswith(('Target account:', 'Source IP:')))
+    if alert.rule.startswith(('internal-', 'ipv6-', 'correlation-', 'slow-', 'distributed-')):
+        subject = '[SentinelForge] Security correlation'
+        body = 'Review the correlation in local alert history. Escalate unexplained activity to IT.'
+    from .routes import summary
+    details = summary(alert, 0)
+    body += '\nRule: ' + details['rule.id']
+    body += '\nRecord: ' + str(details['winlog.record_id'] or 'local history')
+    body += '\nATT&CK: ' + (details['threat.technique.id'] or 'unassigned')
+    subject = ''.join(c for c in subject if c.isprintable())[:180]
+    body = ''.join(c for c in body if c.isprintable() or c == '\n')[:4096]
     return send_text_email(subject, body, config, credentials)
 
 

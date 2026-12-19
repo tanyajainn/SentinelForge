@@ -51,3 +51,18 @@ class Structured(unittest.TestCase):
         detector.policy[1]['allow']=['alice']
         events=[ev(4624,i,logon_type=10,target_username=u) for i,u in enumerate(['Alice','Bob','Bob'],1)]
         self.assertEqual([a.evidence[0]['record_id'] for a in store.ingest_batch('Security',events,detector)],[2])
+
+    def test_probes(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with patch('sentinelforge.health.os') as os_mock,patch('sentinelforge.health.subprocess.run') as run:
+                os_mock.name='nt'
+                os_mock.environ={'SystemRoot':'mock','PATH':'mock'}
+                run.return_value=SimpleNamespace(returncode=0)
+                self.assertTrue(check(root)['healthy'])
+                run.return_value=SimpleNamespace(returncode=2)
+                self.assertFalse(check(root)['healthy'])
+                run.side_effect=OSError()
+                self.assertFalse(check(root)['healthy'])
