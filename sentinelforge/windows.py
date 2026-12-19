@@ -65,7 +65,7 @@ if ($_.Id -in 21,25) {{ $fields['Address'] = ([xml]$_.ToXml()).Event.UserData.Ev
 [pscustomobject]@{{oldest=$oldestId;newest=$newestId;events=$records}} | ConvertTo-Json -Depth 5 -Compress
 '''
     child_env = {key: value for key, value in os.environ.items()
-                 if key.upper() not in ('SENTINELFORGE_GMAIL_APP_PASSWORD', 'SENTINELFORGE_GMAIL_FROM')}
+                 if not key.upper().startswith(('SF_', 'SENTINELFORGE_GMAIL_'))}
     p = subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',ps],
                        env=child_env, capture_output=True, text=True, timeout=90,
                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

@@ -223,6 +223,8 @@ def agent():
                         count, failed = scan(store, detector, 500, quiet=True)
                         print(f'Scan complete: {count} alerts, {len(failed)} failed channels', flush=True)
                         deliver_configured_email(store)
+                        from .routes import tick as route_tick
+                        route_tick(store)
                         if time.monotonic() >= next_check:
                             next_check = time.monotonic()+900
                             health = check(data)
@@ -572,6 +574,14 @@ def main():
                 print(json.dumps(asdict(alert), indent=2))
         return
     if args.command == 'status':
+        if Path(args.db).is_file():
+            import sqlite3
+            try:
+                with contextlib.closing(sqlite3.connect(Path(args.db).resolve().as_uri()+'?mode=ro',uri=True)) as db:
+                    for channel,status,count in db.execute("SELECT channel,status,COUNT(*) FROM notification_state GROUP BY channel,status"):
+                        print('Outbox',channel,status,count)
+            except sqlite3.Error:
+                print('Outbox summary unavailable')
         print('Platform:', platform.platform())
         print('Database:', args.db)
         print('HTTPS notifications configured:', bool(os.getenv('SENTINELFORGE_NTFY_URL')))
